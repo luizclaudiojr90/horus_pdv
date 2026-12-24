@@ -24,6 +24,13 @@ public class VendaHistoricoAD
     public string UnitPrice { get; set; } = string.Empty;
     public string ItemTotal { get; set; } = string.Empty;
     public string SaleDate { get; set; } = string.Empty;
+    /// <summary>Preenchido quando a venda foi cancelada.</summary>
+    public string CancelledAt { get; set; } = string.Empty;
+    public string CancelledBy { get; set; } = string.Empty;
+    public string CancelAuthorizedBy { get; set; } = string.Empty;
+    public string CancelReason { get; set; } = string.Empty;
+    /// <summary>Verdadeiro enquanto o caixa da venda está aberto e não houve troca ou devolução.</summary>
+    public bool CanCancel { get; set; }
 }
 
 public class VendaRegistroResultadoAD

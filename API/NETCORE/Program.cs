@@ -45,6 +45,8 @@ builder.Services.AddScoped<EmpresaAB>();
 builder.Services.AddScoped<HistoricoVendasAB>();
 builder.Services.AddScoped<DevolucaoAB>();
 builder.Services.AddScoped<ValeAB>();
+builder.Services.AddScoped<CancelamentoVendaAB>();
+builder.Services.AddScoped<ContagemEstoqueAB>();
 builder.Services.AddScoped<ModuloMercadoAB>();
 builder.Services.AddScoped<CaixaAB>();
 builder.Services.AddScoped<ICaixaRepository>(sp => sp.GetRequiredService<CaixaAB>());

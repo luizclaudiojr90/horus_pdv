@@ -128,7 +128,7 @@ public class HomeAB(Connection connection)
         const string sql = """
             SELECT SaleDate, CustomerCpf, TotalAmount
             FROM Vendas
-            WHERE CompanyId = @CompanyId;
+            WHERE CompanyId = @CompanyId AND CanceladaEm IS NULL;
             """;
 
         await using var db = await connection.OpenConnectionAsync();

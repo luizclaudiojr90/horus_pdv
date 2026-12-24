@@ -13,6 +13,7 @@ export type CashMovementType =
   | "SUPRIMENTO"
   | "VENDA"
   | "DEVOLUCAO"
+  | "CANCELAMENTO"
   | string;
 
 export type CashMovementDto = {

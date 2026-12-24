@@ -90,7 +90,7 @@ public class RelatorioAB(Connection connection)
 
     private async Task<object> GerarHistoricoVendasAsync(string companyId, Dictionary<string, JsonElement> filters)
     {
-        var rows = FilterSales(await ListarVendasAsync(companyId), filters, includeItems: true)
+        var rows = FilterSales(await ListarVendasAsync(companyId, GetBool(filters, "onlyCanceled")), filters, includeItems: true)
             .OrderByDescending(item => item.SaleDate)
             .Select(item => Row(
                 ("saleNumber", item.SaleNumber),
@@ -513,7 +513,7 @@ public class RelatorioAB(Connection connection)
             rows);
     }
 
-    private async Task<List<ReportSaleRow>> ListarVendasAsync(string companyId)
+    private async Task<List<ReportSaleRow>> ListarVendasAsync(string companyId, bool includeCanceled = false)
     {
         const string ensureSql = """
             IF COL_LENGTH(N'VendaItens', N'UnitCostPrice') IS NULL
@@ -522,7 +522,8 @@ public class RelatorioAB(Connection connection)
 
         const string sql = $"""
             SELECT v.SaleNumber, v.CustomerName, v.CustomerCpf, v.PaymentType, v.TotalAmount, v.SaleDate,
-                   i.ProductCode, i.ProductName, i.Quantity, i.UnitPrice,
+                   i.ProductCode,
+                   CASE WHEN v.CanceladaEm IS NULL THEN i.ProductName ELSE CONCAT(N'Cancelada: ', i.ProductName) END AS ProductName, i.Quantity, i.UnitPrice,
                    COALESCE(NULLIF(LTRIM(RTRIM(i.UnitCostPrice)), ''), p.ProductUnitPrice, N'0,00') AS EffectiveUnitCostPrice,
                    i.ItemTotal,
                    {PagamentoDividido.ColunaSql}
@@ -530,6 +531,7 @@ public class RelatorioAB(Connection connection)
             LEFT JOIN VendaItens i ON i.VendaId = v.Id
             LEFT JOIN Produtos p ON p.CompanyId = v.CompanyId AND p.ProductCode = i.ProductCode
             WHERE v.CompanyId = @CompanyId
+              AND (@IncludeCanceled = 1 OR v.CanceladaEm IS NULL)
             ORDER BY v.SaleDate DESC;
             """;
 
@@ -543,6 +545,7 @@ public class RelatorioAB(Connection connection)
         await using (var command = new SqlCommand(sql, db))
         {
             command.Parameters.AddWithValue("@CompanyId", companyId);
+            command.Parameters.AddWithValue("@IncludeCanceled", includeCanceled ? 1 : 0);
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -772,7 +775,7 @@ public class RelatorioAB(Connection connection)
                              SELECT v.PaymentType, v.TotalAmount, v.VoucherAmount,
                                     {PagamentoDividido.ColunaSql}
                              FROM Vendas v
-                             WHERE v.CompanyId = @CompanyId AND v.CaixaSessaoId = @CaixaSessaoId;
+                             WHERE v.CompanyId = @CompanyId AND v.CaixaSessaoId = @CaixaSessaoId AND v.CanceladaEm IS NULL;
                              """,
                              db))
             {

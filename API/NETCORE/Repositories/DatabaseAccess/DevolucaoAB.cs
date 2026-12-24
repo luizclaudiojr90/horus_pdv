@@ -262,7 +262,7 @@ public class DevolucaoAB(Connection connection)
                          $"""
                          SELECT Id, SaleNumber, CustomerName, CustomerCpf, PaymentType, SaleDate
                          FROM Vendas{lockHint}
-                         WHERE CompanyId = @CompanyId AND SaleNumber = @SaleNumber;
+                         WHERE CompanyId = @CompanyId AND SaleNumber = @SaleNumber AND CanceladaEm IS NULL;
                          """,
                          db,
                          transaction))
@@ -348,7 +348,7 @@ public class DevolucaoAB(Connection connection)
         FromExchange = fromExchange
     };
 
-    private static async Task<(string Code, string Name, decimal SalePrice, string CostPrice)> MovimentarEstoqueAsync(
+    internal static async Task<(string Code, string Name, decimal SalePrice, string CostPrice)> MovimentarEstoqueAsync(
         SqlConnection db,
         SqlTransaction transaction,
         string companyId,

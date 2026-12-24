@@ -24,6 +24,21 @@ export type SaleHistoryDto = {
   unitPrice: string;
   itemTotal: string;
   saleDate: string;
+  /** Preenchido quando a venda foi cancelada. */
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelAuthorizedBy?: string;
+  cancelReason?: string;
+  /** Verdadeiro enquanto o caixa da venda está aberto e não houve troca ou devolução. */
+  canCancel?: boolean;
+};
+
+export type CancelSaleResult = {
+  voucherCodes: string[];
+  /** Peças que saíram do cadastro e por isso não voltaram ao estoque. */
+  missingProducts: string[];
+  /** Houve cartão ou PIX: o estorno é feito fora do sistema. */
+  needsRefund: boolean;
 };
 
 export type RegisterSalePayload = {
@@ -58,6 +73,16 @@ export const salesHistoryService = {
       body: JSON.stringify(payload),
     });
     return response.data;
+  },
+  async cancel(
+    saleNumber: string,
+    payload: { reason: string; managerEmail: string; managerPassword: string },
+  ): Promise<CancelSaleResult> {
+    const response = await apiRequest<CancelSaleResult>(
+      `${HISTORICO_VENDAS_API_URL}/${encodeURIComponent(saleNumber)}/cancelar`,
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+    return response.data ?? { voucherCodes: [], missingProducts: [], needsRefund: false };
   },
   async print(saleNumber: string) {
     const response = await apiRequest<{

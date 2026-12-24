@@ -126,7 +126,7 @@ async function installApiMocks(
       data = MOCK_CASH_STATUS;
     } else if (pathname.endsWith("/HistoricoVendas") && request.method() === "POST") {
       data = { saleNumber: "PDV-2026-001" };
-    } else if (pathname.endsWith("/Sessao")) {
+    } else if (pathname.endsWith("/Sessao") || pathname.endsWith("/ContagemEstoque")) {
       data = [];
     } else if (pathname.endsWith("/Home")) {
       data = { cards: [] };
@@ -412,6 +412,137 @@ test.describe("Acessibilidade e Redesenho da Frente de Caixa", () => {
     await confirm.click();
     await expect.poll(() => registered.length).toBe(2);
     expect(registered[1].voucher).toMatchObject({ customerDocument: "111.444.777-35", customerName: "João Teste" });
+  });
+
+  test("cancelar venda pede gerente e leva as peças para refazer no caixa", async ({ page }) => {
+    await installApiMocks(page);
+    let cancelled = false;
+    const attempts: Array<Record<string, string>> = [];
+    await page.route(/\/api\/HistoricoVendas/, async (route) => {
+      const request = route.request();
+      const headers = {
+        "access-control-allow-origin": request.headers()["origin"] ?? "http://127.0.0.1:4173",
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "Content-Type, Authorization",
+      };
+      if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (request.url().endsWith("/15047/cancelar")) {
+        const body = request.postDataJSON() as Record<string, string>;
+        attempts.push(body);
+        if (body.managerPassword !== "certa") {
+          return route.fulfill({
+            status: 400, headers, json: { success: false, message: "E-mail ou senha do gerente inválidos." },
+          });
+        }
+        cancelled = true;
+        return route.fulfill({
+          headers,
+          json: { success: true, message: "", data: { voucherCodes: ["VT-7K4M9"], missingProducts: [], needsRefund: true } },
+        });
+      }
+      const row = {
+        saleNumber: "15047", customerName: "Consumidor", customerCpf: "-", paymentType: "pix", totalAmount: "37,00",
+        operatorName: "Teste", productCode: "7891234567890", productName: "Café", quantity: 2, unitPrice: "18,50",
+        itemTotal: "37,00", saleDate: "24/12/2026 06:51:51", canCancel: !cancelled,
+        cancelledAt: cancelled ? "24/12/2026 07:30:00" : "",
+      };
+      return route.fulfill({ headers, json: { success: true, message: "", data: [row] } });
+    });
+    await page.addInitScript(() => {
+      window.open = () => null;
+    });
+    await seedAuthenticatedSession(page, { activePage: "historico-vendas" });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Abrir ações" }).click();
+    await page.getByRole("button", { name: "Cancelar venda" }).click();
+    const redo = page.getByRole("button", { name: "Cancelar e refazer" });
+    await redo.click();
+    await expect(page.getByRole("alert")).toHaveText(/motivo/);
+    await page.getByLabel(/Motivo/).fill("tamanho errado");
+    await expect(page.getByLabel(/E-mail do gerente/)).toHaveValue("operador@horus.local");
+    await page.getByLabel(/Senha do gerente/).fill("errada");
+    await redo.click();
+    await expect(page.getByRole("alert")).toHaveText(/inválidos/);
+    await expect(page.getByLabel(/Senha do gerente/)).toHaveValue("");
+    await page.getByLabel(/Senha do gerente/).fill("certa");
+    await redo.click();
+    await expect(page.getByText("Cancelada", { exact: true })).toBeVisible();
+    await expect(page.getByText(/saldo voltou para o vale VT-7K4M9/i)).toBeVisible();
+    expect(attempts).toHaveLength(2);
+
+    await page.goto("/?pdv=1");
+    await expect(page.getByText(/Peças da venda 15047 no carrinho/)).toBeVisible();
+    await expect(page.locator(".pdv-total-amount")).toHaveText("R$ 37,00");
+    expect(await page.evaluate(() => window.localStorage.getItem("horus-pdv-redo-sale"))).toBeNull();
+  });
+
+  test("contagem de estoque grava cada peça, mostra a diferença e só o gerente aprova", async ({ page, browser }) => {
+    type Item = { productId: string; counted: number; systemStock: number; difference: number } & Record<string, unknown>;
+    const count = { id: "c1", title: "Contagem", status: "", createdBy: "Ana", createdAt: "hoje", finishedBy: "", finishedAt: "", items: [] as Item[] };
+    const mockCount = (target: Page) =>
+      target.route(/\/api\/ContagemEstoque/, async (route) => {
+        const request = route.request();
+        const headers = {
+          "access-control-allow-origin": request.headers()["origin"] ?? "http://127.0.0.1:4173",
+          "access-control-allow-credentials": "true",
+          "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+          "access-control-allow-headers": "Content-Type, Authorization",
+        };
+        if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        if (request.method() === "PUT") {
+          const { counted } = request.postDataJSON() as { counted: number };
+          const productId = request.url().split("/").pop() ?? "";
+          count.items = [
+            ...count.items.filter((item) => item.productId !== productId),
+            { productId, productCode: "x", productName: "Café", counted, systemStock: 50, difference: counted - 50 },
+          ];
+        } else if (request.method() === "POST") {
+          count.status = request.url().endsWith("/aprovar") ? "APROVADA" : "ABERTA";
+        }
+        return route.fulfill({ headers, json: { success: true, message: "Feito", data: count.status ? [count] : [] } });
+      });
+    await installApiMocks(page);
+    await mockCount(page);
+    await seedAuthenticatedSession(page, { activePage: "estoque" });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Começar contagem" }).click();
+    const input = page.getByLabel("Quantidade contada de Café Torrado Especial 500g");
+    await input.fill("47");
+    await input.press("Enter");
+    await expect(page.getByText("Faltam 3")).toBeVisible();
+    await expect(page.getByText(/1 de 2 contados/)).toBeVisible();
+
+    const attendant = await browser.newPage();
+    await installApiMocks(attendant, { ...MOCK_USER, role: "atendente" });
+    await mockCount(attendant);
+    await seedAuthenticatedSession(attendant, { activePage: "estoque", role: "atendente" });
+    await attendant.goto("/");
+    await expect(attendant.getByText(/gerente ou administrador precisa aprovar/)).toBeVisible();
+    await expect(attendant.getByRole("button", { name: "Aprovar e ajustar" })).toHaveCount(0);
+    await attendant.close();
+
+    await page.getByRole("button", { name: "Aprovar e ajustar" }).click();
+    await page.getByRole("button", { name: "Aprovar", exact: true }).click();
+    await expect(page.getByText("Contagens anteriores")).toBeVisible();
+  });
+
+  test("etiquetas saem na quantidade pedida, com preço e código de barras", async ({ page }) => {
+    await installApiMocks(page, MOCK_USER, [
+      { ...MOCK_PRODUCTS[0], id: "u1", productName: "Camisa Azul 2", productCode: "CAM-AZ-2", productQnt: "4", productSalePrice: "50,00" },
+      { ...MOCK_PRODUCTS[1], id: "u2", productName: "Calça 10", productCode: "CALÇA-10" },
+    ]);
+    await seedAuthenticatedSession(page, { activePage: "estoque" });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Etiquetas com código de barras" }).click();
+    await expect(page.getByText(/acento ou símbolo/)).toBeVisible();
+    await page.getByRole("button", { name: "Uma por peça em estoque" }).click();
+    const popupPromise = page.waitForEvent("popup");
+    await page.getByRole("button", { name: "Imprimir 4 etiquetas" }).click();
+    const popup = await popupPromise;
+    await expect(popup.locator(".label")).toHaveCount(4);
+    await expect(popup.locator(".price").first()).toHaveText("R$ 50,00");
+    await expect(popup.locator(".bars svg rect")).toHaveCount(4 * ((1 + 8 + 1) * 3 + 4));
   });
 
   test("PIX de um pagamento dividido cobra só a parte dele e espera o operador confirmar", async ({ page }) => {

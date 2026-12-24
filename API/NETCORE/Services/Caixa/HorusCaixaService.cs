@@ -408,7 +408,8 @@ public class HorusCaixaService(ICaixaRepository caixaRepository)
                 // Fechamento cego: oculta vendas e saldo esperado do atendente enquanto a sessão estiver aberta.
                 currentMovements = movements
                     .Where(mov => !string.Equals(mov.Tipo, "VENDA", StringComparison.OrdinalIgnoreCase)
-                                  && !string.Equals(mov.Tipo, "DEVOLUCAO", StringComparison.OrdinalIgnoreCase))
+                                  && !string.Equals(mov.Tipo, "DEVOLUCAO", StringComparison.OrdinalIgnoreCase)
+                                  && !string.Equals(mov.Tipo, "CANCELAMENTO", StringComparison.OrdinalIgnoreCase))
                     .Select(ToMovementDto)
                     .ToList();
             }

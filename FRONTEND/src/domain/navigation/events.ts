@@ -7,6 +7,8 @@ import type { PageKey } from "@/components/AppSidebar/AppSidebar";
 
 export const APP_NAVIGATE_EVENT = "horuspdv:navigate-page";
 export const APP_OPEN_TOUR_EVENT = "horuspdv:open-guided-tour";
+/** Abre a frente de caixa ou traz para a frente a aba que já está aberta. */
+export const APP_SHOW_SALES_EVENT = "horuspdv:show-sales";
 
 export type AppNavigateDetail = {
   page: PageKey;
@@ -18,6 +20,10 @@ export function navigateToAppPage(page: PageKey) {
       detail: { page },
     }),
   );
+}
+
+export function showSalesPage() {
+  window.dispatchEvent(new Event(APP_SHOW_SALES_EVENT));
 }
 
 export function openGuidedTour() {

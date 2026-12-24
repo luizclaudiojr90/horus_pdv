@@ -8,7 +8,7 @@ import { CircleHelp, Menu } from "lucide-react";
 import AppSidebar, { type PageKey } from "@/components/AppSidebar/AppSidebar";
 import LoadingBar from "@/components/Loading/LoadingBar";
 import GuidedTour from "@/components/Tour/GuidedTour";
-import { APP_OPEN_TOUR_EVENT } from "@/domain/navigation/events";
+import { APP_OPEN_TOUR_EVENT, APP_SHOW_SALES_EVENT } from "@/domain/navigation/events";
 import { Toast, useStatusDialog } from "@/hooks/Dialog";
 import ForgotPasswordPage from "@/pages/Auth/ForgotPasswordPage";
 import LoginPage from "@/pages/Auth/LoginPage";
@@ -586,6 +586,23 @@ export default function App() {
     }
     document.title = "Hórus PDV - PDV grátis e frente de caixa";
   }, [activePage, isCustomerDisplay, isStandalonePos]);
+
+  useEffect(() => {
+    const showSales = () => {
+      if (!posTabRef.current || posTabRef.current.closed) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("pdv", "1");
+        posTabRef.current = window.open(url.toString(), POS_TAB_NAME);
+      }
+      if (!posTabRef.current) {
+        Toast.info("Abra Iniciar Vendas: as peças da venda cancelada já estão esperando no caixa.");
+        return;
+      }
+      posTabRef.current.focus();
+    };
+    window.addEventListener(APP_SHOW_SALES_EVENT, showSales);
+    return () => window.removeEventListener(APP_SHOW_SALES_EVENT, showSales);
+  }, []);
 
   if (isCheckingAuth) {
     return (

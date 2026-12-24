@@ -688,12 +688,12 @@ export default function CashRegisterPage() {
                       </td>
                       <td
                         className={`px-3 py-2.5 text-right font-semibold ${
-                          mov.tipo === "SANGRIA" || mov.tipo === "DEVOLUCAO"
+                          ["SANGRIA", "DEVOLUCAO", "CANCELAMENTO"].includes(mov.tipo)
                             ? "text-primary"
                             : "text-success"
                         }`}
                       >
-                        {mov.tipo === "SANGRIA" || mov.tipo === "DEVOLUCAO" ? "-" : "+"}R${" "}
+                        {["SANGRIA", "DEVOLUCAO", "CANCELAMENTO"].includes(mov.tipo) ? "-" : "+"}R${" "}
                         {formatMoneyBr(mov.valor)}
                       </td>
                     </tr>

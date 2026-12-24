@@ -46,6 +46,8 @@ export type SaleReceipt = {
   payments?: Array<{ label: string; amount: number }>;
   cashGiven: number;
   change: number;
+  /** Data do cancelamento, quando a venda foi cancelada. */
+  cancelledAt?: string;
   items: SaleReceiptItem[];
 };
 
@@ -132,6 +134,7 @@ function buildReceiptPrintHtml(receipt: SaleReceipt, formatMoney: (value: number
       <div class="divider"></div>
       <section>
         <div>CUPOM NAO FISCAL</div>
+        ${receipt.cancelledAt ? `<div class="bold">VENDA CANCELADA EM ${escapeHtml(receipt.cancelledAt)}</div>` : ""}
         <div>Venda: ${escapeHtml(receipt.saleNumber)}</div>
         <div>Emissao: ${escapeHtml(formatReceiptDate(receipt.issuedAt))}</div>
         <div>Operador: ${escapeHtml(receipt.operatorName || "-")}</div>
@@ -245,6 +248,9 @@ export default function ReceiptPreviewModal({
 
               <div className="space-y-1">
                 <p>CUPOM NAO FISCAL</p>
+                {receipt.cancelledAt ? (
+                  <p className="font-bold">VENDA CANCELADA EM {receipt.cancelledAt}</p>
+                ) : null}
                 <p>Venda: {receipt.saleNumber}</p>
                 <p>Emissao: {formatReceiptDate(receipt.issuedAt)}</p>
                 <p>Operador: {receipt.operatorName}</p>

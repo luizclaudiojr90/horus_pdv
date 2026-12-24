@@ -28,6 +28,22 @@ Página inicial do projeto: https://flaviooliveira.dev/horus-pdv/
 - Pode registrar a peça que o cliente está esperando, com o estoque atual dela.
 - Usado na frente de caixa, por inteiro ou em parte; o restante da venda é pago em outra forma, que o operador precisa informar.
 
+**Cancelamento de venda**
+
+- Desfaz uma venda registrada por engano: estoque, caixa e saldo do vale-troca voltam ao que eram.
+- Exige motivo e senha de gerente ou administrador, e só vale para o caixa que ainda está aberto.
+- "Cancelar e refazer" leva as mesmas peças para o carrinho. A venda cancelada continua no histórico.
+- Estorno de cartão e PIX é feito fora do sistema.
+
+**Contagem de estoque**
+
+- Lançamento das quantidades encontradas, com a diferença em relação ao sistema.
+- O ajuste só acontece depois da aprovação de gerente ou administrador, e respeita vendas feitas durante a contagem.
+
+**Etiquetas com código de barras**
+
+- Etiquetas Code 128 com nome, código e preço, em folha A4 (70 × 29,7 mm) ou rolo (50 × 30 e 60 × 40 mm).
+
 **Pagamento dividido**
 
 - Uma venda pode ser paga em até 4 partes, como dinheiro e PIX ou dois cartões, também junto com vale-troca.

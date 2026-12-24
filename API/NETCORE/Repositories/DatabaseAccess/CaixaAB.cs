@@ -235,7 +235,7 @@ public class CaixaAB(Connection connection) : ICaixaRepository
                          SELECT v.PaymentType, v.TotalAmount, v.VoucherAmount,
                                 {PagamentoDividido.ColunaSql}
                          FROM Vendas v
-                         WHERE v.CompanyId = @CompanyId AND v.CaixaSessaoId = @CaixaSessaoId;
+                         WHERE v.CompanyId = @CompanyId AND v.CaixaSessaoId = @CaixaSessaoId AND v.CanceladaEm IS NULL;
                          """,
                          db))
         {
@@ -261,9 +261,11 @@ public class CaixaAB(Connection connection) : ICaixaRepository
         {
             await using var movCmd = new SqlCommand(
                 """
-                SELECT FormaPagamento, Valor
-                FROM CaixaMovimentacoes
-                WHERE CompanyId = @CompanyId AND CaixaSessaoId = @CaixaSessaoId AND Tipo = N'VENDA';
+                SELECT m.FormaPagamento, m.Valor
+                FROM CaixaMovimentacoes m
+                WHERE m.CompanyId = @CompanyId AND m.CaixaSessaoId = @CaixaSessaoId AND m.Tipo = N'VENDA'
+                  AND NOT EXISTS (SELECT 1 FROM Vendas v
+                                   WHERE v.CompanyId = m.CompanyId AND v.SaleNumber = m.SaleNumber AND v.CanceladaEm IS NOT NULL);
                 """,
                 db);
             movCmd.Parameters.AddWithValue("@CompanyId", companyId);

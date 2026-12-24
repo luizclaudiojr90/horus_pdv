@@ -70,6 +70,7 @@ import {
   setHighVisibilityEnabled,
   setScannerAutoFocusEnabled,
 } from "@/utils/pdvPreferences";
+import { REDO_SALE_STORAGE_KEY, takeRedoSale } from "@/utils/redoSale";
 import { canOverrideFixedPrice, getStoredUserRole } from "@/utils/roles";
 import { voucherService, type VoucherDto } from "@/services/api/voucherService";
 import { computeLineTotal, parseScaleBarcode, roundQuantity } from "@/utils/scaleBarcode";
@@ -386,27 +387,75 @@ export default function SalesStartPage({
 
   const loadProducts = useCallback(async () => {
     const items = await productService.list();
-    setProducts(
-      items.map((item) => {
-        const evalExp = item.expirationDate ? evaluateProductExpiration(item.expirationDate) : null;
-        return {
-          id: item.id,
-          name: item.productName,
-          code: item.productCode,
-          stock: Number(String(item.productQnt || "0").replace(",", ".")),
-          salePrice: parseMoneyBr(item.productSalePrice || "0"),
-          unitCost: parseMoneyBr(item.productUnitPrice || "0"),
-          imageUrl: item.productImageUrl,
-          unitType: item.unitType,
-          category: item.productCategory,
-          expirationMode: item.expirationMode,
-          expirationDate: item.expirationDate,
-          expirationStatus: item.expirationStatus ?? evalExp?.status ?? "NONE",
-          daysUntilExpiration: item.daysUntilExpiration ?? evalExp?.daysUntilExpiration ?? null,
-        };
-      }),
-    );
+    const loaded: PdvProduct[] = items.map((item) => {
+      const evalExp = item.expirationDate ? evaluateProductExpiration(item.expirationDate) : null;
+      return {
+        id: item.id,
+        name: item.productName,
+        code: item.productCode,
+        stock: Number(String(item.productQnt || "0").replace(",", ".")),
+        salePrice: parseMoneyBr(item.productSalePrice || "0"),
+        unitCost: parseMoneyBr(item.productUnitPrice || "0"),
+        imageUrl: item.productImageUrl,
+        unitType: item.unitType,
+        category: item.productCategory,
+        expirationMode: item.expirationMode,
+        expirationDate: item.expirationDate,
+        expirationStatus: item.expirationStatus ?? evalExp?.status ?? "NONE",
+        daysUntilExpiration: item.daysUntilExpiration ?? evalExp?.daysUntilExpiration ?? null,
+      };
+    });
+    setProducts(loaded);
+    return loaded;
   }, [parseMoneyBr]);
+
+  // Venda cancelada em "Cancelar e refazer": as peças entram assim que o carrinho está vazio.
+  useEffect(() => {
+    if (cart.length > 0 || checkoutOpen) return undefined;
+    const loadRedoSale = async () => {
+      const redo = takeRedoSale();
+      if (!redo) return;
+      let loaded: PdvProduct[];
+      try {
+        loaded = await loadProducts();
+      } catch {
+        Toast.error(`Não foi possível trazer as peças da venda ${redo.saleNumber}. Adicione-as de novo.`);
+        return;
+      }
+      const missing: string[] = [];
+      const items = redo.items.flatMap((item, index): PdvCartItem[] => {
+        const product = loaded.find((entry) => entry.code === item.code);
+        if (!product || item.unitPrice <= 0) {
+          missing.push(item.code);
+          return [];
+        }
+        const custom = Math.abs(item.unitPrice - product.salePrice) >= 0.005;
+        return [
+          {
+            id: product.id,
+            ...(custom ? { lineId: `${product.id}-redo-${index}`, unitPriceOverride: item.unitPrice } : {}),
+            code: product.code,
+            name: product.name,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            unitCost: product.unitCost,
+            expirationDate: product.expirationDate,
+            expirationStatus: product.expirationStatus,
+            daysUntilExpiration: product.daysUntilExpiration ?? null,
+          },
+        ];
+      });
+      setCart((current) => (current.length > 0 ? current : items));
+      Toast.info(`Peças da venda ${redo.saleNumber} no carrinho. Corrija o que estava errado e refaça a venda.`);
+      if (missing.length > 0) Toast.error(`Não encontrei no cadastro: ${missing.join(", ")}.`);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === REDO_SALE_STORAGE_KEY && event.newValue) void loadRedoSale();
+    };
+    void loadRedoSale();
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [cart.length, checkoutOpen, loadProducts]);
 
   const loadCashStatus = useCallback(async () => {
     const status = await cashRegisterService.status();

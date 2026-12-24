@@ -313,7 +313,7 @@ public class EntradaPedidoAB(Connection connection)
         }
     }
 
-    private static async Task<ProdutoBloqueado?> BloquearProdutoAsync(SqlConnection db, SqlTransaction transaction, string companyId, string productId)
+    internal static async Task<ProdutoBloqueado?> BloquearProdutoAsync(SqlConnection db, SqlTransaction transaction, string companyId, string productId)
     {
         await using var select = new SqlCommand(
             """
@@ -333,7 +333,7 @@ public class EntradaPedidoAB(Connection connection)
             Text(reader, "UnitType").Trim().ToUpperInvariant());
     }
 
-    private static async Task SalvarEstoqueAsync(
+    internal static async Task SalvarEstoqueAsync(
         SqlConnection db, SqlTransaction transaction, string companyId, string productId, decimal stock, string unitPrice)
     {
         await using var update = new SqlCommand(
@@ -395,5 +395,5 @@ public class EntradaPedidoAB(Connection connection)
 
     private static string Now() => DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
-    private sealed record ProdutoBloqueado(string Code, string Name, decimal Stock, string UnitPrice, string UnitType);
+    internal sealed record ProdutoBloqueado(string Code, string Name, decimal Stock, string UnitPrice, string UnitType);
 }

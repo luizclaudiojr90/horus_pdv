@@ -25,6 +25,11 @@ public class HistoricoVendasAB(Connection connection)
             SELECT v.SaleNumber, v.CustomerName, v.CustomerCpf, v.PaymentType,
                    v.TotalAmount, v.VoucherAmount, v.OperatorName, v.SaleDate,
                    i.ProductCode, i.ProductName, i.Quantity, i.UnitPrice, i.ItemTotal,
+                   v.CanceladaEm, v.CanceladaPor, v.CancelamentoAutorizadoPor, v.CancelamentoMotivo,
+                   CASE WHEN v.CanceladaEm IS NULL
+                             AND EXISTS (SELECT 1 FROM CaixaSessoes c WHERE c.Id = v.CaixaSessaoId AND c.ClosedAt IS NULL)
+                             AND NOT EXISTS (SELECT 1 FROM Devolucoes d WHERE d.VendaId = v.Id)
+                        THEN 1 ELSE 0 END AS PodeCancelar,
                    {PagamentoDividido.ColunaSql}
             FROM VendaItens i
             INNER JOIN Vendas v ON v.Id = i.VendaId
@@ -594,7 +599,14 @@ public class HistoricoVendasAB(Connection connection)
         Quantity = ReadDecimal(reader, "Quantity"),
         UnitPrice = ReadString(reader, "UnitPrice"),
         ItemTotal = ReadString(reader, "ItemTotal"),
-        SaleDate = reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")).LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss")
+        SaleDate = reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")).LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss"),
+        CancelledAt = reader.IsDBNull(reader.GetOrdinal("CanceladaEm"))
+            ? string.Empty
+            : reader.GetDateTimeOffset(reader.GetOrdinal("CanceladaEm")).LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss"),
+        CancelledBy = ReadString(reader, "CanceladaPor"),
+        CancelAuthorizedBy = ReadString(reader, "CancelamentoAutorizadoPor"),
+        CancelReason = ReadString(reader, "CancelamentoMotivo"),
+        CanCancel = reader.GetInt32(reader.GetOrdinal("PodeCancelar")) == 1
     };
 
     internal static bool TryParseMoney(string? value, out decimal parsed)

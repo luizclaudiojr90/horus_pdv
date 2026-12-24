@@ -14,7 +14,12 @@ namespace HORUSPDV_API.Controllers.HistoricoVendas;
 
 [ApiController]
 [Route("api/[controller]")]
-public class HistoricoVendasController(HistoricoVendasAB historicoVendasAB, HorusCaixaService caixaService) : ControllerBase
+public class HistoricoVendasController(
+    HistoricoVendasAB historicoVendasAB,
+    HorusCaixaService caixaService,
+    CancelamentoVendaAB cancelamentoAB,
+    HorusSecurityStore securityStore,
+    HorusSecurityOptions securityOptions) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Listar()
@@ -56,6 +61,41 @@ public class HistoricoVendasController(HistoricoVendasAB historicoVendasAB, Horu
                 Message = "Venda registrada com sucesso.",
                 Data = new { saleNumber = result.SaleNumber, rows = result.Rows }
             });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new ApiResponse<object> { Success = false, Message = ex.Message });
+        }
+    }
+
+    [HttpPost("{saleNumber}/cancelar")]
+    public async Task<IActionResult> Cancelar(string saleNumber, [FromBody] CancelamentoVendaRequest request)
+    {
+        var currentUser = GetCurrentUser();
+        if (currentUser is null) return Unauthorized(new ApiResponse<object> { Success = false, Message = "Sessão não encontrada." });
+
+        try
+        {
+            var reason = request.Reason.Trim();
+            if (reason.Length is < 3 or > 300)
+            {
+                throw new InvalidOperationException("Informe o motivo do cancelamento, com 3 a 300 letras.");
+            }
+
+            var manager = securityStore.AuthorizeManager(
+                currentUser.CompanyId,
+                request.ManagerEmail,
+                request.ManagerPassword,
+                HorusClientIpResolver.Resolve(HttpContext, securityOptions, "0.0.0.0"));
+            var result = await cancelamentoAB.CancelarAsync(
+                currentUser.CompanyId,
+                saleNumber.Trim(),
+                reason,
+                currentUser.Id,
+                currentUser.Name,
+                manager.Name,
+                await caixaService.ObterSaldoDinheiroAsync(currentUser.CompanyId));
+            return Ok(new ApiResponse<object> { Success = true, Message = $"Venda {saleNumber} cancelada.", Data = result });
         }
         catch (InvalidOperationException ex)
         {

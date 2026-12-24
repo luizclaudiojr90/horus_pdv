@@ -202,6 +202,41 @@ public class HorusSecurityStore(Connection connection, HorusSecurityOptions secu
         }
     }
 
+    /// <summary>
+    /// Confere e-mail e senha de um gerente ou administrador da empresa, sem abrir sessão.
+    /// Erros contam para o mesmo bloqueio de tentativas do login.
+    /// </summary>
+    public SecurityUserDto AuthorizeManager(string companyId, string email, string password, string ip)
+    {
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var now = DateTimeOffset.UtcNow;
+        var attemptKey = $"{ip}|{normalizedEmail}";
+        lock (AttemptSyncRoot)
+        {
+            var bucket = GetAttemptBucket(attemptKey, now);
+            if (bucket.LockedUntil is not null && bucket.LockedUntil > now)
+            {
+                throw new InvalidOperationException("Muitas tentativas inválidas. Aguarde alguns minutos para tentar novamente.");
+            }
+
+            var user = FindUserByEmail(normalizedEmail);
+            if (user is null || user.Status != "ativo" || user.CompanyId != companyId ||
+                !PasswordHasher.Verify(password, user.PasswordHash))
+            {
+                RegisterFailedAttempt(bucket, now);
+                throw new InvalidOperationException("E-mail ou senha do gerente inválidos.");
+            }
+
+            Attempts.Remove(attemptKey);
+            if (!HorusRoles.CanManagePrices(user.Role))
+            {
+                throw new InvalidOperationException("Só gerente ou administrador pode autorizar o cancelamento.");
+            }
+
+            return ToDto(user);
+        }
+    }
+
     public SecurityUserDto? GetActiveUser(string id)
     {
         var user = FindUserById(id);

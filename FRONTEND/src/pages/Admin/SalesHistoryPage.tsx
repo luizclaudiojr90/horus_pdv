@@ -4,18 +4,25 @@
  * Entradas esperadas: não recebe props; processa filtro textual e renderiza dados vindos da API.
  */
 
-import { FileText, Search } from "lucide-react";
+import { Ban, FileText, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import CancelSaleModal from "@/components/Admin/CancelSaleModal";
 import PageHeader from "@/components/Admin/PageHeader";
 import ReceiptPreviewModal, { type SaleReceipt } from "@/components/Admin/ReceiptPreviewModal";
 import RowActionsMenu from "@/components/Admin/RowActionsMenu";
 import TablePagination from "@/components/Pagination/TablePagination";
+import { showSalesPage } from "@/domain/navigation/events";
 import { Toast } from "@/hooks/Dialog";
 import useInputMasks from "@/hooks/InputMasks/useInputMasks";
 import PageLayout from "@/layout/PageLayout";
 import { companyService, type CompanyDto } from "@/services/api/companyService";
-import { salesHistoryService, type SaleHistoryDto } from "@/services/api/salesHistoryService";
+import {
+  salesHistoryService,
+  type CancelSaleResult,
+  type SaleHistoryDto,
+} from "@/services/api/salesHistoryService";
 import { getStoredAuthUser } from "@/utils/authStorage";
+import { saveRedoSale } from "@/utils/redoSale";
 
 type SaleHistoryRow = SaleHistoryDto;
 
@@ -58,6 +65,7 @@ export default function SalesHistoryPage() {
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [printingSaleNumbers, setPrintingSaleNumbers] = useState<Set<string>>(() => new Set());
   const [receiptPreview, setReceiptPreview] = useState<SaleReceipt | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<SaleHistoryRow | null>(null);
 
   useEffect(() => {
     salesHistoryService.list().then(setSalesHistory).catch(() => setSalesHistory([]));
@@ -131,6 +139,7 @@ export default function SalesHistoryPage() {
       })),
       cashGiven: paymentType === "dinheiro" ? receiptTotal - (first.voucherAmount ?? 0) : 0,
       change: 0,
+      cancelledAt: first.cancelledAt || undefined,
       items,
     };
   };
@@ -158,6 +167,35 @@ export default function SalesHistoryPage() {
         return next;
       });
     }
+  };
+
+  const handleCancelled = (result: CancelSaleResult, redo: boolean) => {
+    if (!cancelTarget) return;
+    const { saleNumber } = cancelTarget;
+    const rows = salesHistory.filter((item) => item.saleNumber === saleNumber);
+    setCancelTarget(null);
+    Toast.success(`Venda ${saleNumber} cancelada.`);
+    if (result.voucherCodes.length > 0) {
+      Toast.info(`O saldo voltou para o vale ${result.voucherCodes.join(", ")}. Aplique de novo na venda certa.`);
+    }
+    if (result.needsRefund) Toast.info("Faça o estorno do cartão ou PIX na maquininha ou no banco.");
+    if (result.missingProducts.length > 0) {
+      Toast.error(`Fora do cadastro, não voltou ao estoque: ${result.missingProducts.join(", ")}.`);
+    }
+    if (redo) {
+      saveRedoSale({
+        saleNumber,
+        items: rows.map((row) => ({
+          code: row.productCode,
+          quantity: row.quantity,
+          unitPrice: getUnitPrice(row),
+        })),
+      });
+      showSalesPage();
+    }
+    salesHistoryService.list().then(setSalesHistory).catch(() => {
+      Toast.error("A venda foi cancelada, mas a lista não atualizou. Recarregue a página.");
+    });
   };
 
   return (
@@ -205,7 +243,17 @@ export default function SalesHistoryPage() {
             <tbody>
               {paginatedSales.map((sale) => (
                 <tr key={`${sale.saleNumber}-${sale.productCode}`} className="border-t border-border-primary">
-                  <td className="px-3 py-3 font-semibold text-text-primary">{sale.saleNumber}</td>
+                  <td className="px-3 py-3 font-semibold text-text-primary">
+                    {sale.saleNumber}
+                    {sale.cancelledAt ? (
+                      <span
+                        className="block text-xs text-primary"
+                        title={`${sale.cancelReason} · cancelada por ${sale.cancelledBy}, autorizada por ${sale.cancelAuthorizedBy}, em ${sale.cancelledAt}`}
+                      >
+                        Cancelada
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="px-3 py-3">
                     <span className="block break-words leading-snug" title={sale.customerName}>
                       {sale.customerName}
@@ -246,6 +294,17 @@ export default function SalesHistoryPage() {
                           loadingLabel: "Preparando...",
                           onClick: () => openPrintPreview(sale),
                         },
+                        ...(sale.canCancel
+                          ? [
+                              {
+                                key: "cancel",
+                                label: "Cancelar venda",
+                                icon: <Ban size={13} />,
+                                danger: true,
+                                onClick: () => setCancelTarget(sale),
+                              },
+                            ]
+                          : []),
                       ]}
                     />
                   </td>
@@ -268,6 +327,14 @@ export default function SalesHistoryPage() {
         </div>
       </section>
 
+      {cancelTarget ? (
+        <CancelSaleModal
+          saleNumber={cancelTarget.saleNumber}
+          totalAmount={cancelTarget.totalAmount}
+          onClose={() => setCancelTarget(null)}
+          onCancelled={handleCancelled}
+        />
+      ) : null}
       {receiptPreview ? (
         <ReceiptPreviewModal
           receipt={receiptPreview}

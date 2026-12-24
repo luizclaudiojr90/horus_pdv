@@ -71,6 +71,7 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
     const term = saleSearch.trim().toLowerCase();
     const grouped = new Map<string, { sale: SaleHistoryDto; names: string[] }>();
     for (const row of sales) {
+      if (row.cancelledAt) continue;
       const entry = grouped.get(row.saleNumber);
       if (entry) entry.names.push(row.productName);
       else grouped.set(row.saleNumber, { sale: row, names: [row.productName] });

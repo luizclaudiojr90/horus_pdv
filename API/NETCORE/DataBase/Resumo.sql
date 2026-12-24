@@ -816,3 +816,44 @@ GO
 IF COL_LENGTH(N'Vales', N'CustomerDocument') IS NULL
     ALTER TABLE Vales ADD CustomerDocument NVARCHAR(20) NOT NULL CONSTRAINT DF_Vales_CustomerDocument DEFAULT N'';
 GO
+
+IF COL_LENGTH(N'Vendas', N'CanceladaEm') IS NULL
+    ALTER TABLE Vendas ADD
+        CanceladaEm DATETIMEOFFSET NULL,
+        CanceladaPor NVARCHAR(180) NOT NULL CONSTRAINT DF_Vendas_CanceladaPor DEFAULT N'',
+        CancelamentoAutorizadoPor NVARCHAR(180) NOT NULL CONSTRAINT DF_Vendas_CancelamentoAutorizadoPor DEFAULT N'',
+        CancelamentoMotivo NVARCHAR(300) NOT NULL CONSTRAINT DF_Vendas_CancelamentoMotivo DEFAULT N'';
+
+IF OBJECT_ID(N'ContagensEstoque', N'U') IS NULL
+BEGIN
+    CREATE TABLE ContagensEstoque
+    (
+        Id NVARCHAR(40) NOT NULL CONSTRAINT PK_ContagensEstoque PRIMARY KEY,
+        CompanyId NVARCHAR(40) NOT NULL,
+        Titulo NVARCHAR(120) NOT NULL,
+        Status NVARCHAR(20) NOT NULL,
+        CriadaPor NVARCHAR(180) NOT NULL,
+        CriadaEm DATETIMEOFFSET NOT NULL,
+        FinalizadaPor NVARCHAR(180) NOT NULL CONSTRAINT DF_ContagensEstoque_FinalizadaPor DEFAULT N'',
+        FinalizadaEm DATETIMEOFFSET NULL
+    );
+    CREATE INDEX IX_ContagensEstoque_Company_Status ON ContagensEstoque (CompanyId, Status);
+END;
+
+IF OBJECT_ID(N'ContagemItens', N'U') IS NULL
+BEGIN
+    CREATE TABLE ContagemItens
+    (
+        ContagemId NVARCHAR(40) NOT NULL,
+        ProductId NVARCHAR(40) NOT NULL,
+        ProductCode NVARCHAR(80) NOT NULL,
+        ProductName NVARCHAR(180) NOT NULL,
+        Contado DECIMAL(12,3) NOT NULL,
+        SaldoNaHora DECIMAL(12,3) NOT NULL,
+        ContadoPor NVARCHAR(180) NOT NULL,
+        ContadoEm DATETIMEOFFSET NOT NULL,
+        CONSTRAINT PK_ContagemItens PRIMARY KEY (ContagemId, ProductId),
+        CONSTRAINT FK_ContagemItens_Contagem FOREIGN KEY (ContagemId) REFERENCES ContagensEstoque (Id) ON DELETE CASCADE
+    );
+END;
+GO
