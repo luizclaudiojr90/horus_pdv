@@ -42,7 +42,7 @@ Página inicial do projeto: https://flaviooliveira.dev/horus-pdv/
 
 **Etiquetas com código de barras**
 
-- Etiquetas Code 128 com nome, código e preço, em folha A4 (70 × 29,7 mm) ou rolo (50 × 30 e 60 × 40 mm).
+- Etiquetas Code 128 com nome e código da peça, em folha A4 (70 × 29,7 mm) ou rolo (50 × 30 e 60 × 40 mm).
 
 **Pagamento dividido**
 

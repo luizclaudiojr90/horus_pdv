@@ -527,7 +527,7 @@ test.describe("Acessibilidade e Redesenho da Frente de Caixa", () => {
     await expect(page.getByText("Contagens anteriores")).toBeVisible();
   });
 
-  test("etiquetas saem na quantidade pedida, com preço e código de barras", async ({ page }) => {
+  test("etiquetas saem na quantidade pedida, com nome e código de barras e sem preço", async ({ page }) => {
     await installApiMocks(page, MOCK_USER, [
       { ...MOCK_PRODUCTS[0], id: "u1", productName: "Camisa Azul 2", productCode: "CAM-AZ-2", productQnt: "4", productSalePrice: "50,00" },
       { ...MOCK_PRODUCTS[1], id: "u2", productName: "Calça 10", productCode: "CALÇA-10" },
@@ -541,7 +541,8 @@ test.describe("Acessibilidade e Redesenho da Frente de Caixa", () => {
     await page.getByRole("button", { name: "Imprimir 4 etiquetas" }).click();
     const popup = await popupPromise;
     await expect(popup.locator(".label")).toHaveCount(4);
-    await expect(popup.locator(".price").first()).toHaveText("R$ 50,00");
+    await expect(popup.locator(".label").first()).toContainText("Camisa Azul 2");
+    await expect(popup.locator("main")).not.toContainText("R$");
     await expect(popup.locator(".bars svg rect")).toHaveCount(4 * ((1 + 8 + 1) * 3 + 4));
   });
 

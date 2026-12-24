@@ -8,7 +8,6 @@ import { useState } from "react";
 import { Toast } from "@/hooks/Dialog";
 import type { ProductDto } from "@/services/api/productService";
 import { canEncodeCode128, code128Modules, code128Svg } from "@/utils/code128";
-import { formatMoneyBr, parseMoneyBr } from "@/utils/inputMasks";
 
 /** Medidas em milímetros. */
 const FORMATS = [
@@ -36,15 +35,13 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function buildLabelsHtml(labels: ProductDto[], format: LabelFormat, showPrice: boolean) {
+function buildLabelsHtml(labels: ProductDto[], format: LabelFormat) {
   const cells = labels.map((product) => {
     // Código curto não precisa ocupar a etiqueta inteira: 0,38 mm por módulo já lê bem.
     const width = Math.min(barWidth(product.productCode, format), 0.38) * code128Modules(product.productCode);
-    const price = parseMoneyBr(product.productSalePrice?.trim() || product.productUnitPrice || "0");
     return `<div class="label"><div class="name">${escapeHtml(product.productName)}</div>
 <div class="bars" style="width:${width.toFixed(2)}mm">${code128Svg(product.productCode)}</div>
-<div class="code">${escapeHtml(product.productCode)}</div>
-${showPrice && price > 0 ? `<div class="price">R$ ${formatMoneyBr(price)}</div>` : ""}</div>`;
+<div class="code">${escapeHtml(product.productCode)}</div></div>`;
   });
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8" /><title>Etiquetas</title><style>
 @page{size:${format.page};margin:0}*{box-sizing:border-box}body{margin:0;color:#000;background:#fff;font-family:Arial,sans-serif}
@@ -53,7 +50,7 @@ main{display:grid;grid-template-columns:repeat(${format.columns},${format.width}
 .label:last-child{break-after:auto}
 .name{font-size:9pt;font-weight:700;line-height:1.1;max-height:2.2em;overflow:hidden}
 .bars{flex:1;min-height:8mm;max-height:14mm;margin:1mm 0}.bars svg{display:block;width:100%;height:100%}
-.code{font-size:8pt}.price{font-size:11pt;font-weight:700}
+.code{font-size:8pt}
 </style></head><body><main>${cells.join("")}</main>
 <script>window.addEventListener("load",()=>window.print());</script></body></html>`;
 }
@@ -62,7 +59,6 @@ export default function LabelsSection({ products }: { products: ProductDto[] }) 
   const [search, setSearch] = useState("");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [formatId, setFormatId] = useState<string>("a4");
-  const [showPrice, setShowPrice] = useState(true);
   const format = FORMATS.find((item) => item.id === formatId) ?? FORMATS[0];
   const term = search.trim().toLowerCase();
   const visible = products.filter((product) =>
@@ -101,7 +97,7 @@ export default function LabelsSection({ products }: { products: ProductDto[] }) 
     }
     const labels = selected.flatMap((product) => Array.from({ length: quantities[product.id] }, () => product));
     popup.document.open();
-    popup.document.write(buildLabelsHtml(labels, format, showPrice));
+    popup.document.write(buildLabelsHtml(labels, format));
     popup.document.close();
   };
 
@@ -118,10 +114,6 @@ export default function LabelsSection({ products }: { products: ProductDto[] }) 
                 </option>
               ))}
             </select>
-          </label>
-          <label className="flex h-11 items-center gap-2 text-sm text-text-secondary">
-            <input type="checkbox" checked={showPrice} onChange={(event) => setShowPrice(event.target.checked)} />
-            Mostrar preço
           </label>
           <button
             type="button"
