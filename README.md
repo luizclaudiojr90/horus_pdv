@@ -11,8 +11,31 @@ O projeto está em evolução ativa, com sistema de cadastro grátis para client
 
 Página inicial do projeto: https://flaviooliveira.dev/horus-pdv/
 
+> Este repositório é uma versão adaptada do [Hórus PDV original](https://github.com/flaviooliveira-code/horus_pdv), de Flávio Oliveira. Veja [o que esta versão tem de diferente](#o-que-esta-versão-tem-de-diferente).
+
+## O que esta versão tem de diferente
+
+**Trocas e devoluções**
+
+- Registro de troca ou devolução a partir da venda original, inteira ou em parte.
+- Escolha de quais peças voltam ao estoque (peça com defeito pode ficar de fora).
+- Acerto da diferença em dinheiro, PIX, débito ou crédito, com reflexo no caixa e nos relatórios.
+
+**Vale-troca**
+
+- Emitido na devolução, com código próprio, saldo e validade de 6 meses. O administrador pode mudar a validade.
+- Pode registrar a peça que o cliente está esperando, com o estoque atual dela.
+- Usado na frente de caixa, por inteiro ou em parte; o restante da venda é pago em outra forma.
+
+**Entrada de pedido**
+
+- Em Compras e Reposição, soma ao estoque as quantidades que chegaram em cada pedido.
+- Aceita custo unitário opcional, que atualiza o custo do produto.
+- Permite cancelar uma entrada, com correção do estoque. Restrito a administrador e gerente.
+
 ## Sumário
 
+- [O que esta versão tem de diferente](#o-que-esta-versão-tem-de-diferente)
 - [Status do Projeto](#status-do-projeto)
 - [Stack](#stack)
 - [Funcionalidades](#funcionalidades)
