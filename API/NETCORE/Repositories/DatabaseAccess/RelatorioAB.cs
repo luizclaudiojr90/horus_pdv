@@ -5,6 +5,7 @@
  */
 using HORUSPDV_API.Services.Produtos;
 using HORUSPDV_API.Services.Security;
+using HORUSPDV_API.Services.Caixa;
 using Microsoft.Data.SqlClient;
 using System.Globalization;
 using System.Text;
@@ -519,11 +520,12 @@ public class RelatorioAB(Connection connection)
                 ALTER TABLE VendaItens ADD UnitCostPrice NVARCHAR(30) NOT NULL CONSTRAINT DF_VendaItens_UnitCostPrice DEFAULT N'0,00';
             """;
 
-        const string sql = """
+        const string sql = $"""
             SELECT v.SaleNumber, v.CustomerName, v.CustomerCpf, v.PaymentType, v.TotalAmount, v.SaleDate,
                    i.ProductCode, i.ProductName, i.Quantity, i.UnitPrice,
                    COALESCE(NULLIF(LTRIM(RTRIM(i.UnitCostPrice)), ''), p.ProductUnitPrice, N'0,00') AS EffectiveUnitCostPrice,
-                   i.ItemTotal
+                   i.ItemTotal,
+                   {PagamentoDividido.ColunaSql}
             FROM Vendas v
             LEFT JOIN VendaItens i ON i.VendaId = v.Id
             LEFT JOIN Produtos p ON p.CompanyId = v.CompanyId AND p.ProductCode = i.ProductCode
@@ -549,7 +551,8 @@ public class RelatorioAB(Connection connection)
                     ReadString(reader, "SaleNumber"),
                     ReadString(reader, "CustomerName"),
                     ReadString(reader, "CustomerCpf"),
-                    NormalizePaymentType(ReadString(reader, "PaymentType")),
+                    PagamentoDividido.Descrever(
+                        ReadString(reader, "Pagamentos"), NormalizePaymentType(ReadString(reader, "PaymentType"))),
                     ParseMoney(ReadString(reader, "TotalAmount")),
                     reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")),
                     ReadString(reader, "ProductCode"),
@@ -557,7 +560,10 @@ public class RelatorioAB(Connection connection)
                     ReadDecimal(reader, "Quantity"),
                     ParseMoney(ReadString(reader, "UnitPrice")),
                     unitCost,
-                    ParseMoney(ReadString(reader, "ItemTotal"))));
+                    ParseMoney(ReadString(reader, "ItemTotal")))
+                {
+                    Payments = PagamentoDividido.Ler(ReadString(reader, "Pagamentos"))
+                });
             }
         }
 
@@ -572,8 +578,9 @@ public class RelatorioAB(Connection connection)
     private static async Task<List<ReportSaleRow>> ListarAjustesAsync(SqlConnection db, string companyId)
     {
         await using var command = new SqlCommand(
-            """
-            SELECT d.Id, d.SaleNumber, v.CustomerName, v.CustomerCpf, d.Diferenca, d.DataHora,
+            $"""
+            SELECT d.Id, d.SaleNumber, v.CustomerName, v.CustomerCpf, d.Diferenca, d.DataHora, d.FormaAcerto,
+                   {PagamentoDividido.ColunaSql},
                    CASE WHEN d.FormaAcerto = N'-' THEN v.PaymentType ELSE d.FormaAcerto END AS PaymentType,
                    i.Direcao, i.ProductCode, i.ProductName, i.Quantity, i.UnitCostPrice, i.ItemTotal, i.RetornaEstoque
             FROM Devolucoes d
@@ -596,7 +603,9 @@ public class RelatorioAB(Connection connection)
                 ReadString(reader, "SaleNumber"),
                 ReadString(reader, "CustomerName"),
                 ReadString(reader, "CustomerCpf"),
-                NormalizePaymentType(ReadString(reader, "PaymentType")),
+                PagamentoDividido.Descrever(
+                    ReadString(reader, "FormaAcerto") == "-" ? ReadString(reader, "Pagamentos") : string.Empty,
+                    NormalizePaymentType(ReadString(reader, "PaymentType"))),
                 ReadDecimal(reader, "Diferenca"),
                 reader.GetDateTimeOffset(reader.GetOrdinal("DataHora")),
                 ReadString(reader, "ProductCode"),
@@ -759,10 +768,11 @@ public class RelatorioAB(Connection connection)
             var salesDebit = 0m;
             var salesCredit = 0m;
             await using (var salesCmd = new SqlCommand(
-                             """
-                             SELECT PaymentType, TotalAmount, VoucherAmount
-                             FROM Vendas
-                             WHERE CompanyId = @CompanyId AND CaixaSessaoId = @CaixaSessaoId;
+                             $"""
+                             SELECT v.PaymentType, v.TotalAmount, v.VoucherAmount,
+                                    {PagamentoDividido.ColunaSql}
+                             FROM Vendas v
+                             WHERE v.CompanyId = @CompanyId AND v.CaixaSessaoId = @CaixaSessaoId;
                              """,
                              db))
             {
@@ -771,12 +781,16 @@ public class RelatorioAB(Connection connection)
                 await using var salesReader = await salesCmd.ExecuteReaderAsync();
                 while (await salesReader.ReadAsync())
                 {
-                    var payment = NormalizePaymentFilter(ReadString(salesReader, "PaymentType"));
-                    var amount = ParseMoney(ReadString(salesReader, "TotalAmount")) - ReadDecimalColumn(salesReader, "VoucherAmount");
-                    if (payment == "cash") salesCash += amount;
-                    else if (payment == "pix") salesPix += amount;
-                    else if (payment == "debit") salesDebit += amount;
-                    else if (payment == "credit") salesCredit += amount;
+                    var paid = ParseMoney(ReadString(salesReader, "TotalAmount")) - ReadDecimalColumn(salesReader, "VoucherAmount");
+                    foreach (var part in PagamentoDividido.LerOuUnico(
+                                 ReadString(salesReader, "Pagamentos"), ReadString(salesReader, "PaymentType"), paid))
+                    {
+                        var payment = NormalizePaymentFilter(part.Method);
+                        if (payment == "cash") salesCash += part.Amount;
+                        else if (payment == "pix") salesPix += part.Amount;
+                        else if (payment == "debit") salesDebit += part.Amount;
+                        else if (payment == "credit") salesCredit += part.Amount;
+                    }
                 }
             }
 
@@ -807,17 +821,32 @@ public class RelatorioAB(Connection connection)
 
         var filtered = rows
             .Where(item => item.SaleDate >= startDate && item.SaleDate < endDate)
-            .Where(item => paymentMethods.Count == 0 || paymentMethods.Contains(NormalizePaymentFilter(item.PaymentType)));
+            .Where(item => paymentMethods.Count == 0 || MatchesPayment(item, paymentMethods));
 
         if (!includeItems)
         {
             filtered = filtered
                 .GroupBy(item => (item.SaleNumber, item.AdjustmentId))
-                .Select(group => group.First());
+                .Select(group => group.First())
+                .Select(item => paymentMethods.Count == 0 ? item : KeepOnlyPaidIn(item, paymentMethods));
         }
 
         return filtered.ToList();
     }
+
+    private static bool MatchesPayment(ReportSaleRow row, HashSet<string> paymentMethods)
+        => row.PaymentType.Split(" + ").Any(method => paymentMethods.Contains(NormalizePaymentFilter(method)));
+
+    /// <summary>Com filtro por forma, a venda dividida entra só com a parte paga nas formas escolhidas.</summary>
+    private static ReportSaleRow KeepOnlyPaidIn(ReportSaleRow row, HashSet<string> paymentMethods)
+        => row.Payments.Count == 0
+            ? row
+            : row with
+            {
+                TotalAmount = row.Payments
+                    .Where(part => paymentMethods.Contains(NormalizePaymentFilter(part.Method)))
+                    .Sum(part => part.Amount)
+            };
 
     private static bool IsWithinTimeRange(DateTimeOffset saleDate, Dictionary<string, JsonElement> filters)
     {
@@ -962,7 +991,11 @@ public class RelatorioAB(Connection connection)
         decimal UnitCostPrice,
         decimal ItemTotal,
         // Preenchido nas linhas de troca/devolução, que ajustam valores mas não contam como nova venda.
-        string AdjustmentId = "");
+        string AdjustmentId = "")
+    {
+        /// <summary>Partes do pagamento dividido; vazio quando a venda usou uma forma só.</summary>
+        public IReadOnlyList<ParcelaPagamento> Payments { get; init; } = [];
+    }
 
     private static int CountSales(IEnumerable<ReportSaleRow> rows)
         => rows.Where(item => item.AdjustmentId.Length == 0).Select(item => item.SaleNumber).Distinct().Count();

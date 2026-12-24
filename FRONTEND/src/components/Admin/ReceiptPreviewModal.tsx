@@ -42,6 +42,8 @@ export type SaleReceipt = {
   subtotal: number;
   /** Parte do total paga com vale-troca. */
   voucherAmount?: number;
+  /** Partes do pagamento dividido. */
+  payments?: Array<{ label: string; amount: number }>;
   cashGiven: number;
   change: number;
   items: SaleReceiptItem[];
@@ -150,8 +152,14 @@ function buildReceiptPrintHtml(receipt: SaleReceipt, formatMoney: (value: number
             : ""
         }
         <div class="line"><span>Pagamento</span><span>${escapeHtml(receipt.paymentLabel || "-")}</span></div>
+        ${(receipt.payments ?? [])
+          .map(
+            (part) =>
+              `<div class="line"><span>- ${escapeHtml(part.label)}</span><span>R$ ${formatMoney(part.amount)}</span></div>`,
+          )
+          .join("")}
         ${
-          receipt.paymentType === "dinheiro"
+          showsCashReceived(receipt)
             ? `<div class="line"><span>Valor recebido</span><span>R$ ${formatMoney(receipt.cashGiven)}</span></div>
                <div class="line"><span>Troco</span><span>R$ ${formatMoney(receipt.change)}</span></div>`
             : ""
@@ -163,6 +171,11 @@ function buildReceiptPrintHtml(receipt: SaleReceipt, formatMoney: (value: number
     <script>window.addEventListener("load", () => window.print());</script>
   </body>
 </html>`;
+}
+
+/** No pagamento dividido, o dinheiro recebido só aparece quando houve troco. */
+function showsCashReceived(receipt: SaleReceipt) {
+  return receipt.paymentType === "dinheiro" || Boolean(receipt.payments?.length && receipt.change > 0);
 }
 
 export default function ReceiptPreviewModal({
@@ -285,7 +298,13 @@ export default function ReceiptPreviewModal({
                   <span>Pagamento</span>
                   <span>{receipt.paymentLabel}</span>
                 </div>
-                {receipt.paymentType === "dinheiro" ? (
+                {receipt.payments?.map((part, index) => (
+                  <div key={index} className="flex justify-between">
+                    <span>- {part.label}</span>
+                    <span>R$ {formatMoney(part.amount)}</span>
+                  </div>
+                ))}
+                {showsCashReceived(receipt) ? (
                   <>
                     <div className="flex justify-between">
                       <span>Valor recebido</span>

@@ -260,6 +260,100 @@ test.describe("Acessibilidade e Redesenho da Frente de Caixa", () => {
     await expect(page.getByText(/cupom nao fiscal/i)).toBeHidden();
   });
 
+  test("pagamento dividido fecha o valor, calcula troco e envia as partes", async ({ page }) => {
+    await installApiMocks(page);
+    await seedAuthenticatedSession(page, { activePage: "vendas" });
+    await page.goto("/");
+    await page.getByLabel(/^Produto:/i).fill("7891234567890");
+    await page.getByLabel(/^Produto:/i).press("Enter");
+    await page.getByRole("button", { name: /pagamento/i }).click();
+    await page.getByRole("button", { name: "Dividir em mais de uma forma" }).click();
+
+    const first = page.getByLabel("Valor da parte 1");
+    const second = page.getByLabel("Valor da parte 2");
+    await expect(first).toBeFocused();
+    await first.pressSequentially("1000");
+    await expect(second).toHaveValue("8,50");
+    await expect(page.getByText("Valor completo")).toBeVisible();
+
+    // Soma errada não registra a venda.
+    await page.getByRole("button", { name: "Adicionar forma" }).click();
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Pagamento", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Remover parte 3" }).click();
+
+    await page.getByLabel(/dinheiro recebido/i).pressSequentially("2000");
+    const request = page.waitForRequest(
+      (item) => item.url().endsWith("/HistoricoVendas") && item.method() === "POST",
+    );
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    const body = (await request).postDataJSON() as { paymentType: string; payments: unknown };
+    expect(body.paymentType).toBe("misto");
+    expect(body.payments).toEqual([
+      { method: "dinheiro", amount: 10 },
+      { method: "credito", amount: 8.5 },
+    ]);
+    await expect(page.getByText(/cupom nao fiscal/i)).toBeVisible();
+    await expect(page.getByText("- Cartão Crédito")).toBeVisible();
+    await expect(page.getByText("Troco", { exact: true })).toBeVisible();
+  });
+
+  test("PIX de um pagamento dividido cobra só a parte dele e espera o operador confirmar", async ({ page }) => {
+    await installApiMocks(page);
+    let chargedCents = 0;
+    let saleBody: { payments?: unknown; paymentChargeId?: string } | null = null;
+    await page.route(/\/api\/CobrancaPagamento/, async (route) => {
+      const request = route.request();
+      const headers = {
+        "access-control-allow-origin": request.headers()["origin"] ?? "http://127.0.0.1:4173",
+        "access-control-allow-credentials": "true",
+        "access-control-allow-headers": "Content-Type, Authorization",
+      };
+      if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      const charge = {
+        id: "pix-1",
+        status: request.method() === "POST" ? "PENDING" : "PAID",
+        gatewayName: "Teste",
+        pixCopyPaste: "000201",
+        pixQrCodeImage: "",
+        expiresAt: null,
+      };
+      if (request.method() === "POST") {
+        chargedCents = (request.postDataJSON() as { amountCents: number }).amountCents;
+      }
+      return route.fulfill({ json: { success: true, message: "", data: charge }, headers });
+    });
+    page.on("request", (request) => {
+      if (request.url().endsWith("/HistoricoVendas") && request.method() === "POST") {
+        saleBody = request.postDataJSON();
+      }
+    });
+    await seedAuthenticatedSession(page, { activePage: "vendas" });
+    await page.goto("/");
+    await page.getByLabel(/^Produto:/i).fill("7891234567890");
+    await page.getByLabel(/^Produto:/i).press("Enter");
+    await page.getByRole("button", { name: /pagamento/i }).click();
+    await page.getByRole("button", { name: "Dividir em mais de uma forma" }).click();
+    await page.getByLabel("Forma da parte 2").selectOption("pix");
+    await page.getByLabel("Valor da parte 1").pressSequentially("1000");
+    await page.getByRole("button", { name: "Gerar QR Code PIX" }).click();
+
+    await expect(page.getByText(/PIX recebido via/i)).toBeVisible();
+    expect(chargedCents).toBe(850);
+    await expect(page.getByLabel("Valor da parte 2")).toHaveAttribute("readonly", "");
+    expect(saleBody).toBeNull();
+
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    await expect(page.getByText(/cupom nao fiscal/i)).toBeVisible();
+    expect(saleBody).toMatchObject({
+      paymentChargeId: "pix-1",
+      payments: [
+        { method: "dinheiro", amount: 10 },
+        { method: "pix", amount: 8.5 },
+      ],
+    });
+  });
+
   test("preço avulso em produto com preço cadastrado fica restrito a administrador e gerente", async ({
     browser,
   }) => {

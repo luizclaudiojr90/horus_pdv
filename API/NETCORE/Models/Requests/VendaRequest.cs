@@ -18,7 +18,16 @@ public class VendaRequest
     public string VoucherCode { get; set; } = string.Empty;
     /// <summary>Valor do vale mostrado ao operador; a API recusa a venda se o saldo tiver mudado.</summary>
     public decimal VoucherAmount { get; set; }
+    /// <summary>Partes do pagamento dividido. Vazio quando a venda é paga só com PaymentType.</summary>
+    public List<VendaPagamentoRequest>? Payments { get; set; }
     public List<VendaItemRequest> Items { get; set; } = [];
+}
+
+public class VendaPagamentoRequest
+{
+    /// <summary>dinheiro, pix, debito ou credito.</summary>
+    public string Method { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
 }
 
 public class VendaItemRequest

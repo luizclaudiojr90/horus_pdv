@@ -35,6 +35,9 @@ import {
   type PdvCartItem,
   type PdvProduct,
 } from "@/components/Admin/SalesStartPage";
+import SplitPaymentEditor, {
+  type SplitLine,
+} from "@/components/Admin/SalesStartPage/SplitPaymentEditor";
 import LoadingButton from "@/components/Loading/LoadingButton";
 import { Toast, useStatusDialog } from "@/hooks/Dialog";
 import useInputMasks from "@/hooks/InputMasks/useInputMasks";
@@ -70,6 +73,12 @@ import {
 import { canOverrideFixedPrice, getStoredUserRole } from "@/utils/roles";
 import { voucherService, type VoucherDto } from "@/services/api/voucherService";
 import { computeLineTotal, parseScaleBarcode, roundQuantity } from "@/utils/scaleBarcode";
+import {
+  getSplitError,
+  getSplitRemaining,
+  sumSplitMethod,
+  type SplitMethod,
+} from "@/utils/splitPayment";
 
 type SalesStartPageProps = {
   onExit?: () => void;
@@ -77,7 +86,7 @@ type SalesStartPageProps = {
   operatorName?: string;
 };
 
-const PAYMENT_OPTIONS: Array<{ value: PaymentType; label: string; shortcut: string }> = [
+const PAYMENT_OPTIONS: Array<{ value: SplitMethod; label: string; shortcut: string }> = [
   { value: "dinheiro", label: "Dinheiro", shortcut: "1" },
   { value: "pix", label: "PIX", shortcut: "2" },
   { value: "debito", label: "Cartão Débito", shortcut: "3" },
@@ -211,7 +220,11 @@ export default function SalesStartPage({
   const [pixCharge, setPixCharge] = useState<PaymentChargeDto | null>(null);
   const [generatingPix, setGeneratingPix] = useState(false);
   const [cancellingPix, setCancellingPix] = useState(false);
+  /** Partes do pagamento dividido; null quando a venda usa uma forma só. */
+  const [splitLines, setSplitLines] = useState<SplitLine[] | null>(null);
+  const [splitCashGiven, setSplitCashGiven] = useState("");
   const pixPending = pixCharge?.status === "PENDING";
+  const pixLocked = pixPending || pixCharge?.status === "PAID";
   const cashGivenInputRef = useRef<HTMLInputElement | null>(null);
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
   const [lastReceipt, setLastReceipt] = useState<SaleReceipt | null>(null);
@@ -327,7 +340,21 @@ export default function SalesStartPage({
   const amountDue = Math.round((subtotal - voucherAmount) * 100) / 100;
   const paidByVoucher = voucher !== null && amountDue === 0;
   const cashGivenValue = parseMoneyBr(cashGiven || "0");
-  const changeValue = paymentType === "dinheiro" ? Math.max(0, cashGivenValue - amountDue) : 0;
+  const splitParts =
+    splitLines && !paidByVoucher
+      ? splitLines.map((line) => ({ method: line.method, amount: parseMoneyBr(line.amount || "0") }))
+      : null;
+  const splitError = splitParts ? getSplitError(splitParts, amountDue) : null;
+  const paysWith = (method: SplitMethod) =>
+    !paidByVoucher &&
+    (splitParts ? splitParts.some((part) => part.method === method) : paymentType === method);
+  const paysWithPix = paysWith("pix");
+  const paysWithCash = paysWith("dinheiro");
+  // No pagamento dividido o troco considera só a parte em dinheiro; campo vazio significa valor exato.
+  const cashDue = splitParts ? sumSplitMethod(splitParts, "dinheiro") : amountDue;
+  const cashReceived =
+    splitParts && !splitCashGiven ? cashDue : splitParts ? parseMoneyBr(splitCashGiven) : cashGivenValue;
+  const changeValue = paysWithCash ? Math.max(0, Math.round((cashReceived - cashDue) * 100) / 100) : 0;
 
   const lastScannedCartItem = useMemo(() => {
     if (cart.length === 0) return null;
@@ -968,7 +995,11 @@ export default function SalesStartPage({
 
   const cancelSale = useCallback(async () => {
     if (cart.length === 0) return;
-    const confirmed = await statusDialog.confirm("Cancelar venda atual?");
+    const confirmed = await statusDialog.confirm(
+      pixCharge?.status === "PAID"
+        ? "O PIX desta venda já foi pago. Se cancelar, devolva o valor ao cliente pelo banco. Cancelar mesmo assim?"
+        : "Cancelar venda atual?",
+    );
     if (!confirmed) {
       if (scannerAutoFocusEnabled) focusProductInput();
       return;
@@ -983,12 +1014,14 @@ export default function SalesStartPage({
     setCpfNota("");
     setCashGiven("");
     setPixCharge(null);
+    setSplitLines(null);
+    setSplitCashGiven("");
     setVoucher(null);
     setVoucherInput("");
     setCheckoutOpen(false);
     Toast.info("Venda cancelada.");
     if (scannerAutoFocusEnabled) focusProductInput();
-  }, [cart.length, focusProductInput, scannerAutoFocusEnabled, statusDialog]);
+  }, [cart.length, focusProductInput, pixCharge?.status, scannerAutoFocusEnabled, statusDialog]);
 
   const openPayment = useCallback(async () => {
     if (cart.length === 0) {
@@ -1011,6 +1044,8 @@ export default function SalesStartPage({
 
     setPaymentType("dinheiro");
     setPixCharge(null);
+    setSplitLines(null);
+    setSplitCashGiven("");
     setVoucher(null);
     setVoucherInput("");
     setCashGiven(formatMoneyBr(subtotal));
@@ -1045,13 +1080,50 @@ export default function SalesStartPage({
     setCashGiven(formatMoneyBr(subtotal));
   };
 
+  const toggleSplit = () => {
+    if (pixLocked) return;
+    setSplitCashGiven("");
+    setPixCharge(null);
+    if (splitLines) {
+      setSplitLines(null);
+      return;
+    }
+    const first = PAYMENT_OPTIONS.find((option) => option.value === paymentType)?.value ?? "dinheiro";
+    setSplitLines([
+      { id: 1, method: first, amount: "" },
+      { id: 2, method: first === "credito" ? "dinheiro" : "credito", amount: "" },
+    ]);
+  };
+
+  const changeSplitLines = (next: SplitLine[]) => {
+    // Com duas partes, digitar uma completa a outra com o que falta.
+    if (splitLines && next.length === 2 && splitLines.length === 2) {
+      const edited = next.findIndex((line, index) => line.amount !== splitLines[index].amount);
+      const other = next[1 - edited];
+      if (edited >= 0 && !(pixLocked && other.method === "pix")) {
+        const rest = Math.round((amountDue - parseMoneyBr(next[edited].amount || "0")) * 100) / 100;
+        setSplitLines(
+          next.map((line) =>
+            line.id === other.id ? { ...line, amount: rest > 0 ? formatMoneyBr(rest) : "" } : line,
+          ),
+        );
+        return;
+      }
+    }
+    setSplitLines(next);
+  };
+
   const generatePix = async () => {
     if (generatingPix) return;
+    if (splitError) {
+      Toast.error(splitError);
+      return;
+    }
     setGeneratingPix(true);
     try {
       const result = await paymentChargeService.create({
         method: "PIX",
-        amountCents: Math.round(amountDue * 100),
+        amountCents: Math.round((splitParts ? sumSplitMethod(splitParts, "pix") : amountDue) * 100),
         description: `Venda ${company?.fantasyName || "Hórus PDV"}`.slice(0, 120),
         payerName: "Consumidor",
         payerDocument: cpfNota,
@@ -1094,6 +1166,13 @@ export default function SalesStartPage({
   const closeCheckout = async () => {
     if (confirmingPayment) return;
     if (!(await cancelPix(true))) return;
+    if (pixCharge?.status === "PAID") {
+      const confirmed = await statusDialog.confirm(
+        "O PIX já foi pago, mas a venda ainda não foi registrada. Se fechar agora, ele fica sem venda.",
+        { confirmLabel: "Fechar mesmo assim", cancelLabel: "Continuar a venda" },
+      );
+      if (!confirmed) return;
+    }
     setCheckoutOpen(false);
     if (scannerAutoFocusEnabled) {
       focusProductInput();
@@ -1104,12 +1183,18 @@ export default function SalesStartPage({
     if (confirmingPayment) return;
     // Se o PIX já caiu e o registro falhou antes (ex.: estoque), a nova tentativa mantém o vínculo.
     const paidChargeId = polledChargeId ?? (pixCharge?.status === "PAID" ? pixCharge.id : undefined);
-    if (!paidByVoucher && paymentType === "pix" && pixPending && !paidChargeId) {
+    if (splitError) {
+      Toast.error(splitError);
+      return;
+    }
+    if (paysWithPix && pixPending && !paidChargeId) {
       Toast.info("Aguardando o pagamento do PIX. Cancele o QR Code para registrar de outra forma.");
       return;
     }
-    if (!paidByVoucher && paymentType === "dinheiro" && cashGivenValue < amountDue) {
-      Toast.error("Valor recebido menor que total.");
+    if (paysWithCash && cashReceived < cashDue) {
+      Toast.error(
+        splitParts ? "Valor recebido menor que a parte em dinheiro." : "Valor recebido menor que total.",
+      );
       return;
     }
 
@@ -1126,10 +1211,11 @@ export default function SalesStartPage({
       const result = await salesHistoryService.register({
         customerName: "Consumidor",
         customerCpf: cpfNota || "-",
-        paymentType,
+        paymentType: splitParts ? "misto" : paymentType,
+        ...(splitParts ? { payments: splitParts } : {}),
         totalAmount: formatMoneyBr(subtotal),
         operatorName,
-        paymentChargeId: !paidByVoucher && paymentType === "pix" ? paidChargeId : undefined,
+        paymentChargeId: paysWithPix ? paidChargeId : undefined,
         ...(voucher ? { voucherCode: voucher.code, voucherAmount } : {}),
         items: cart.map((item) => ({
           productCode: item.code,
@@ -1161,13 +1247,21 @@ export default function SalesStartPage({
             }
           : null,
         customerCpf: cpfNota || "-",
-        paymentType: paidByVoucher ? "vale" : paymentType,
-        paymentLabel: paidByVoucher ? "Vale-troca" : getPaymentLabel(paymentType),
+        paymentType: paidByVoucher ? "vale" : splitParts ? "misto" : paymentType,
+        paymentLabel: paidByVoucher
+          ? "Vale-troca"
+          : splitParts
+            ? "Dividido"
+            : getPaymentLabel(paymentType),
+        payments: splitParts?.map((part) => ({
+          label: getPaymentLabel(part.method),
+          amount: part.amount,
+        })),
         operatorName,
         subtotal,
         voucherAmount: voucherAmount || undefined,
-        cashGiven: paymentType === "dinheiro" ? cashGivenValue : amountDue,
-        change: paymentType === "dinheiro" && !paidByVoucher ? changeValue : 0,
+        cashGiven: paysWithCash ? cashReceived : splitParts ? 0 : amountDue,
+        change: changeValue,
         items: cart.map((item) => ({
           ...item,
           total: getCartLineTotal(item),
@@ -1209,6 +1303,8 @@ export default function SalesStartPage({
     setCpfNota("");
     setCashGiven("");
     setPixCharge(null);
+    setSplitLines(null);
+    setSplitCashGiven("");
     setVoucher(null);
     setVoucherInput("");
     window.setTimeout(() => {
@@ -1219,9 +1315,17 @@ export default function SalesStartPage({
   };
 
   // Mantém a versão mais recente para o polling do PIX chamar sem reiniciar o intervalo a cada render.
-  const confirmPaymentRef = useRef(confirmPayment);
+  const handlePixPaid = (chargeId: string) => {
+    if (splitParts) {
+      // As outras partes ainda podem não ter sido recebidas: quem confirma a venda é o operador.
+      Toast.success("PIX recebido. Receba as outras partes e confirme a venda.");
+      return;
+    }
+    void confirmPayment(chargeId);
+  };
+  const handlePixPaidRef = useRef(handlePixPaid);
   useEffect(() => {
-    confirmPaymentRef.current = confirmPayment;
+    handlePixPaidRef.current = handlePixPaid;
   });
 
   const pendingChargeId = checkoutOpen && pixPending ? pixCharge?.id : undefined;
@@ -1236,7 +1340,7 @@ export default function SalesStartPage({
           setPixCharge(charge);
           if (charge.status === "PAID") {
             stopped = true;
-            void confirmPaymentRef.current(charge.id);
+            handlePixPaidRef.current(charge.id);
           }
         })
         .catch(() => undefined);
@@ -1248,10 +1352,11 @@ export default function SalesStartPage({
   }, [pendingChargeId]);
 
   const closeCheckoutRef = useRef(closeCheckout);
-  const pixPendingRef = useRef(pixPending);
+  // Com PIX em aberto ou pagamento dividido, as teclas 1–4 não trocam a forma de pagamento.
+  const paymentKeysLockedRef = useRef(false);
   useEffect(() => {
     closeCheckoutRef.current = closeCheckout;
-    pixPendingRef.current = pixPending;
+    paymentKeysLockedRef.current = pixPending || splitLines !== null;
   });
 
   useEffect(() => {
@@ -1305,7 +1410,7 @@ export default function SalesStartPage({
         void closeCheckoutRef.current();
         return;
       }
-      if (checkoutOpen && !isInput && !pixPendingRef.current) {
+      if (checkoutOpen && !isInput && !paymentKeysLockedRef.current) {
         // Teclas 1–4 escolhem a forma de pagamento quando o foco não está num campo de texto.
         const option = PAYMENT_OPTIONS.find((item) => item.shortcut === event.key);
         if (option) {
@@ -1911,49 +2016,71 @@ export default function SalesStartPage({
                   <legend className="pdv-field-label mb-1.5 block text-sm text-text-secondary">
                     Forma de pagamento
                   </legend>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {PAYMENT_OPTIONS.map((option) => {
-                      const selected = paymentType === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          aria-pressed={selected}
-                          disabled={pixPending && !selected}
-                          onClick={() => setPaymentType(option.value)}
-                          className={`flex h-14 flex-col items-center justify-center rounded-xl border text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                            selected
-                              ? "border-accent bg-accent text-text-light shadow-sm"
-                              : "border-border-secondary bg-bg-light text-text-primary hover:bg-hover-light"
-                          }`}
-                        >
-                          <span>{option.label}</span>
-                          <span
-                            className={`text-[11px] font-normal ${
-                              selected ? "text-text-light/80" : "text-text-tertiary"
+                  {splitLines ? (
+                    <SplitPaymentEditor
+                      lines={splitLines}
+                      options={PAYMENT_OPTIONS}
+                      remaining={getSplitRemaining(splitParts ?? [], amountDue)}
+                      pixLocked={pixLocked}
+                      formatMoney={formatMoneyBr}
+                      maskMoney={maskMoneyBr}
+                      onChange={changeSplitLines}
+                    />
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {PAYMENT_OPTIONS.map((option) => {
+                        const selected = paymentType === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={pixPending && !selected}
+                            onClick={() => setPaymentType(option.value)}
+                            className={`flex h-14 flex-col items-center justify-center rounded-xl border text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                              selected
+                                ? "border-accent bg-accent text-text-light shadow-sm"
+                                : "border-border-secondary bg-bg-light text-text-primary hover:bg-hover-light"
                             }`}
                           >
-                            tecla {option.shortcut}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                            <span>{option.label}</span>
+                            <span
+                              className={`text-[11px] font-normal ${
+                                selected ? "text-text-light/80" : "text-text-tertiary"
+                              }`}
+                            >
+                              tecla {option.shortcut}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={toggleSplit}
+                    disabled={pixLocked || confirmingPayment}
+                    className="mt-2 text-sm font-semibold text-secondary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {splitLines ? "Usar uma forma só" : "Dividir em mais de uma forma"}
+                  </button>
                 </fieldset>
 
-                {paymentType === "dinheiro" && !paidByVoucher && (
+                {paysWithCash && (
                   <label className="block">
                     <span className="pdv-field-label mb-1.5 block text-sm text-text-secondary">
-                      Valor recebido
+                      {splitParts ? "Dinheiro recebido (deixe vazio se for o valor exato)" : "Valor recebido"}
                     </span>
                     <input
                       ref={cashGivenInputRef}
-                      value={cashGiven}
+                      value={splitParts ? splitCashGiven : cashGiven}
                       inputMode="numeric"
                       pattern="[0-9,.]*"
                       onBeforeInput={preventNonDigitBeforeInput}
-                      onPaste={pasteCashGiven}
-                      onChange={(event) => setCashGiven(maskMoneyBr(event.target.value))}
+                      onPaste={splitParts ? undefined : pasteCashGiven}
+                      onChange={(event) =>
+                        (splitParts ? setSplitCashGiven : setCashGiven)(maskMoneyBr(event.target.value))
+                      }
                       className="input-field pdv-tabular w-full text-lg font-semibold"
                       placeholder="0,00"
                     />
@@ -1974,7 +2101,7 @@ export default function SalesStartPage({
                   />
                 </label>
 
-                {paymentType === "pix" && !paidByVoucher && (
+                {paysWithPix && (
                   <PixChargePanel
                     charge={pixCharge}
                     generating={generatingPix}
@@ -1999,7 +2126,7 @@ export default function SalesStartPage({
                       </span>
                     </div>
                   )}
-                  {paymentType === "dinheiro" && !paidByVoucher && (
+                  {paysWithCash && (
                     <div className="mt-2 flex items-baseline justify-between border-t border-border-primary pt-2">
                       <span className="text-sm text-text-secondary">Troco</span>
                       <span className="pdv-tabular font-display text-3xl font-bold text-success">
@@ -2022,10 +2149,10 @@ export default function SalesStartPage({
                     type="submit"
                     isLoading={confirmingPayment}
                     loadingLabel="Registrando..."
-                    disabled={checkingVoucher || (paymentType === "pix" && pixPending && !paidByVoucher)}
+                    disabled={checkingVoucher || (paysWithPix && pixPending)}
                     className="btn-success inline-flex h-12 items-center justify-center gap-2 text-base disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {paymentType !== "pix" || paidByVoucher
+                    {!paysWithPix || (splitParts && !pixPending)
                       ? "Confirmar"
                       : pixPending
                         ? "Aguardando PIX..."

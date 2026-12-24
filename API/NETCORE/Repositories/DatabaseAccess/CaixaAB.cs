@@ -231,10 +231,11 @@ public class CaixaAB(Connection connection) : ICaixaRepository
         await using var db = await connection.OpenConnectionAsync();
 
         await using (var vendasCmd = new SqlCommand(
-                         """
-                         SELECT PaymentType, TotalAmount, VoucherAmount
-                         FROM Vendas
-                         WHERE CompanyId = @CompanyId AND CaixaSessaoId = @CaixaSessaoId;
+                         $"""
+                         SELECT v.PaymentType, v.TotalAmount, v.VoucherAmount,
+                                {PagamentoDividido.ColunaSql}
+                         FROM Vendas v
+                         WHERE v.CompanyId = @CompanyId AND v.CaixaSessaoId = @CaixaSessaoId;
                          """,
                          db))
         {
@@ -246,7 +247,12 @@ public class CaixaAB(Connection connection) : ICaixaRepository
                 var payment = HorusCaixaService.NormalizePaymentMethod(ReadString(reader, "PaymentType"));
                 PtBrMoneyParser.TryParse(ReadString(reader, "TotalAmount"), out var amount);
                 // A parte paga com vale-troca não entrou no caixa.
-                AccumulateSale(summary, payment, amount - ReadDecimal(reader, "VoucherAmount"));
+                summary.SalesCount += 1;
+                foreach (var part in PagamentoDividido.LerOuUnico(
+                             ReadString(reader, "Pagamentos"), payment, amount - ReadDecimal(reader, "VoucherAmount")))
+                {
+                    AccumulateSale(summary, part.Method, part.Amount);
+                }
             }
         }
 
@@ -267,6 +273,7 @@ public class CaixaAB(Connection connection) : ICaixaRepository
             {
                 var payment = HorusCaixaService.NormalizePaymentMethod(ReadString(movReader, "FormaPagamento"));
                 var amount = ReadDecimal(movReader, "Valor");
+                summary.SalesCount += 1;
                 AccumulateSale(summary, payment, amount);
             }
         }
@@ -330,7 +337,6 @@ public class CaixaAB(Connection connection) : ICaixaRepository
 
     private static void AccumulateSale(CaixaSalesSummaryAD summary, string normalizedPayment, decimal amount)
     {
-        summary.SalesCount += 1;
         switch (normalizedPayment)
         {
             case "dinheiro":

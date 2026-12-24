@@ -798,3 +798,17 @@ BEGIN
     CREATE INDEX IX_ValeUsos_Codigo ON ValeUsos (Codigo);
 END;
 GO
+
+IF OBJECT_ID(N'VendaPagamentos', N'U') IS NULL
+BEGIN
+    CREATE TABLE VendaPagamentos
+    (
+        VendaId NVARCHAR(40) NOT NULL,
+        Ordem INT NOT NULL,
+        FormaPagamento NVARCHAR(30) NOT NULL,
+        Valor DECIMAL(18,2) NOT NULL CONSTRAINT CK_VendaPagamentos_Valor CHECK (Valor > 0),
+        CONSTRAINT PK_VendaPagamentos PRIMARY KEY (VendaId, Ordem),
+        CONSTRAINT FK_VendaPagamentos_Vendas FOREIGN KEY (VendaId) REFERENCES Vendas (Id) ON DELETE CASCADE
+    );
+END;
+GO

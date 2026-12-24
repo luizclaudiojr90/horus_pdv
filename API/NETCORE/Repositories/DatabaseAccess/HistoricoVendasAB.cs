@@ -21,10 +21,11 @@ public class HistoricoVendasAB(Connection connection)
 
     public async Task<List<VendaHistoricoAD>> ListarAsync(string companyId, string? saleNumber = null)
     {
-        const string sql = """
+        const string sql = $"""
             SELECT v.SaleNumber, v.CustomerName, v.CustomerCpf, v.PaymentType,
                    v.TotalAmount, v.VoucherAmount, v.OperatorName, v.SaleDate,
-                   i.ProductCode, i.ProductName, i.Quantity, i.UnitPrice, i.ItemTotal
+                   i.ProductCode, i.ProductName, i.Quantity, i.UnitPrice, i.ItemTotal,
+                   {PagamentoDividido.ColunaSql}
             FROM VendaItens i
             INNER JOIN Vendas v ON v.Id = i.VendaId
             WHERE v.CompanyId = @CompanyId
@@ -85,10 +86,16 @@ public class HistoricoVendasAB(Connection connection)
                 : await ValeAB.UsarAsync(
                     db, transaction, companyId, request.VoucherCode, saleNumber, serverSaleTotal, request.VoucherAmount, now);
             // Só o que foi pago além do vale entra no caixa e na cobrança PIX.
-            var paidAmount = (serverSaleTotal - voucherAmount).ToString("N2", PtBr);
+            var amountDue = serverSaleTotal - voucherAmount;
             if (voucherAmount == serverSaleTotal)
             {
                 paymentType = ValeRegras.FormaAcerto;
+            }
+
+            var payments = PagamentoDividido.Validar(request.Payments, amountDue);
+            if (payments.Count > 0)
+            {
+                paymentType = PagamentoDividido.Misto;
             }
 
             await using (var saleCommand = new SqlCommand(
@@ -117,7 +124,27 @@ public class HistoricoVendasAB(Connection connection)
 
             if (!string.IsNullOrWhiteSpace(request.PaymentChargeId))
             {
-                await VincularCobrancaAsync(db, transaction, companyId, request.PaymentChargeId.Trim(), saleNumber, paidAmount);
+                var pixAmount = payments.Count == 0
+                    ? amountDue
+                    : payments.FirstOrDefault(item => item.Method == "pix")?.Amount
+                      ?? throw new InvalidOperationException("A venda tem um PIX pago, mas nenhuma parte em PIX.");
+                await VincularCobrancaAsync(db, transaction, companyId, request.PaymentChargeId.Trim(), saleNumber, pixAmount);
+            }
+
+            for (var index = 0; index < payments.Count; index += 1)
+            {
+                await using var paymentCommand = new SqlCommand(
+                    """
+                    INSERT INTO VendaPagamentos (VendaId, Ordem, FormaPagamento, Valor)
+                    VALUES (@VendaId, @Ordem, @FormaPagamento, @Valor);
+                    """,
+                    db,
+                    transaction);
+                paymentCommand.Parameters.AddWithValue("@VendaId", saleId);
+                paymentCommand.Parameters.AddWithValue("@Ordem", index + 1);
+                paymentCommand.Parameters.AddWithValue("@FormaPagamento", payments[index].Method);
+                paymentCommand.Parameters.AddWithValue("@Valor", payments[index].Amount);
+                await paymentCommand.ExecuteNonQueryAsync();
             }
 
             var rows = new List<VendaHistoricoAD>();
@@ -157,6 +184,7 @@ public class HistoricoVendasAB(Connection connection)
                     PaymentType = paymentType,
                     TotalAmount = totalAmount,
                     VoucherAmount = voucherAmount,
+                    Payments = payments,
                     OperatorName = operatorName,
                     ProductCode = item.ProductCode,
                     ProductName = item.ProductName,
@@ -167,17 +195,21 @@ public class HistoricoVendasAB(Connection connection)
                 });
             }
 
-            await RegistrarMovimentoVendaCaixaAsync(
-                db,
-                transaction,
-                companyId,
-                openSession.SessionId,
-                saleNumber,
-                paymentType,
-                paidAmount,
-                string.IsNullOrWhiteSpace(usuarioId) ? openSession.OperatorId : usuarioId,
-                string.IsNullOrWhiteSpace(usuarioName) ? operatorName : usuarioName,
-                now);
+            // Pagamento dividido gera um lançamento no caixa para cada parte.
+            foreach (var part in payments.Count > 0 ? payments : [new ParcelaPagamento(paymentType, amountDue)])
+            {
+                await RegistrarMovimentoVendaCaixaAsync(
+                    db,
+                    transaction,
+                    companyId,
+                    openSession.SessionId,
+                    saleNumber,
+                    part.Method,
+                    part.Amount,
+                    string.IsNullOrWhiteSpace(usuarioId) ? openSession.OperatorId : usuarioId,
+                    string.IsNullOrWhiteSpace(usuarioName) ? operatorName : usuarioName,
+                    now);
+            }
 
             await transaction.CommitAsync();
             return new VendaRegistroResultadoAD { SaleNumber = saleNumber, Rows = rows };
@@ -199,13 +231,8 @@ public class HistoricoVendasAB(Connection connection)
         string companyId,
         string chargeId,
         string saleNumber,
-        string totalAmount)
+        decimal amount)
     {
-        if (!TryParseMoney(totalAmount, out var total))
-        {
-            throw new InvalidOperationException("Total da venda inválido para conferir o PIX.");
-        }
-
         await using var command = new SqlCommand(
             """
             UPDATE CobrancasPagamento
@@ -222,7 +249,7 @@ public class HistoricoVendasAB(Connection connection)
         command.Parameters.AddWithValue("@Id", chargeId);
         command.Parameters.AddWithValue("@CompanyId", companyId);
         command.Parameters.AddWithValue("@SaleNumber", saleNumber);
-        command.Parameters.AddWithValue("@AmountCents", (long)Math.Round(total * 100m, MidpointRounding.AwayFromZero));
+        command.Parameters.AddWithValue("@AmountCents", (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero));
         if (await command.ExecuteNonQueryAsync() == 0)
         {
             throw new InvalidOperationException("O PIX desta venda não está confirmado, tem outro valor ou já foi usado em outra venda.");
@@ -276,12 +303,11 @@ public class HistoricoVendasAB(Connection connection)
         string caixaSessaoId,
         string saleNumber,
         string paymentType,
-        string totalAmount,
+        decimal amount,
         string usuarioId,
         string usuarioName,
         DateTimeOffset now)
     {
-        PtBrMoneyParser.TryParse(totalAmount, out var valor);
         await using var command = new SqlCommand(
             """
             INSERT INTO CaixaMovimentacoes
@@ -295,7 +321,7 @@ public class HistoricoVendasAB(Connection connection)
         command.Parameters.AddWithValue("@CompanyId", companyId);
         command.Parameters.AddWithValue("@CaixaSessaoId", caixaSessaoId);
         command.Parameters.AddWithValue("@FormaPagamento", HorusCaixaService.NormalizePaymentMethod(paymentType));
-        command.Parameters.AddWithValue("@Valor", Math.Round(valor, 2, MidpointRounding.AwayFromZero));
+        command.Parameters.AddWithValue("@Valor", Math.Round(amount, 2, MidpointRounding.AwayFromZero));
         command.Parameters.AddWithValue("@Descricao", $"Venda #{saleNumber}");
         command.Parameters.AddWithValue("@SaleNumber", saleNumber);
         command.Parameters.AddWithValue("@UsuarioId", usuarioId);
@@ -561,6 +587,7 @@ public class HistoricoVendasAB(Connection connection)
         PaymentType = ReadString(reader, "PaymentType"),
         TotalAmount = ReadString(reader, "TotalAmount"),
         VoucherAmount = ReadDecimal(reader, "VoucherAmount"),
+        Payments = PagamentoDividido.Ler(ReadString(reader, "Pagamentos")),
         OperatorName = ReadString(reader, "OperatorName"),
         ProductCode = ReadString(reader, "ProductCode"),
         ProductName = ReadString(reader, "ProductName"),

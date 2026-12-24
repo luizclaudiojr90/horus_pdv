@@ -27,6 +27,12 @@ Página inicial do projeto: https://flaviooliveira.dev/horus-pdv/
 - Pode registrar a peça que o cliente está esperando, com o estoque atual dela.
 - Usado na frente de caixa, por inteiro ou em parte; o restante da venda é pago em outra forma.
 
+**Pagamento dividido**
+
+- Uma venda pode ser paga em até 4 partes, como dinheiro e PIX ou dois cartões, também junto com vale-troca.
+- O troco considera só a parte em dinheiro, e o QR Code PIX cobra só a parte em PIX.
+- Caixa, relatórios e cupom mostram cada forma com o seu valor.
+
 **Entrada de pedido**
 
 - Em Compras e Reposição, soma ao estoque as quantidades que chegaram em cada pedido.

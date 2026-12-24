@@ -15,6 +15,8 @@ export type SaleHistoryDto = {
   paymentType: string;
   totalAmount: string;
   voucherAmount?: number;
+  /** Partes do pagamento dividido; vazio quando a venda usou uma forma só. */
+  payments?: Array<{ method: string; amount: number }>;
   operatorName: string;
   productCode: string;
   productName: string;
@@ -34,6 +36,8 @@ export type RegisterSalePayload = {
   paymentChargeId?: string;
   voucherCode?: string;
   voucherAmount?: number;
+  /** Partes do pagamento dividido; a soma deve ser o total menos o vale. */
+  payments?: Array<{ method: string; amount: number }>;
   items: Array<{
     productCode: string;
     productName: string;
