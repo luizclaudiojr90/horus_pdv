@@ -18,7 +18,7 @@ public class ValeAB(Connection connection)
         await using var db = await connection.OpenConnectionAsync();
         await using var command = new SqlCommand(
             """
-            SELECT l.Codigo, l.SaleNumber, l.CustomerName, l.CustomerPhone, l.PecaCodigo, l.PecaNome,
+            SELECT l.Codigo, l.SaleNumber, l.CustomerDocument, l.CustomerName, l.CustomerPhone, l.PecaCodigo, l.PecaNome,
                    l.ValorInicial, l.Saldo, l.ValidoAte, l.CriadoEm, p.ProductQnt AS EstoquePeca
             FROM Vales l
             LEFT JOIN Produtos p ON p.CompanyId = l.CompanyId AND p.ProductCode = l.PecaCodigo
@@ -41,6 +41,7 @@ public class ValeAB(Connection connection)
             {
                 Code = reader.GetString(reader.GetOrdinal("Codigo")),
                 SaleNumber = reader.GetString(reader.GetOrdinal("SaleNumber")),
+                CustomerDocument = reader.GetString(reader.GetOrdinal("CustomerDocument")),
                 CustomerName = reader.GetString(reader.GetOrdinal("CustomerName")),
                 CustomerPhone = reader.GetString(reader.GetOrdinal("CustomerPhone")),
                 AwaitedProductCode = reader.GetString(reader.GetOrdinal("PecaCodigo")),
@@ -82,11 +83,10 @@ public class ValeAB(Connection connection)
         decimal amount,
         DateTimeOffset now)
     {
-        var customerName = (request?.CustomerName ?? string.Empty).Trim();
-        if (customerName.Length == 0)
-        {
-            throw new InvalidOperationException("Informe o nome da família para emitir o vale-troca.");
-        }
+        var document = ValeRegras.FormatarCpf(request?.CustomerDocument)
+                       ?? throw new InvalidOperationException("Informe um CPF válido para emitir o vale-troca.");
+        var (customerName, customerPhone) = await ObterOuCadastrarClienteAsync(
+            db, transaction, companyId, document, request?.CustomerName, request?.CustomerPhone);
 
         var productCode = (request?.AwaitedProductCode ?? string.Empty).Trim();
         var productName = string.Empty;
@@ -106,10 +106,10 @@ public class ValeAB(Connection connection)
         await using var insert = new SqlCommand(
             """
             INSERT INTO Vales
-                (Codigo, CompanyId, DevolucaoId, SaleNumber, CustomerName, CustomerPhone, PecaCodigo, PecaNome,
+                (Codigo, CompanyId, DevolucaoId, SaleNumber, CustomerDocument, CustomerName, CustomerPhone, PecaCodigo, PecaNome,
                  ValorInicial, Saldo, ValidoAte, CriadoEm)
             VALUES
-                (@Codigo, @CompanyId, @DevolucaoId, @SaleNumber, @CustomerName, @CustomerPhone, @PecaCodigo, @PecaNome,
+                (@Codigo, @CompanyId, @DevolucaoId, @SaleNumber, @CustomerDocument, @CustomerName, @CustomerPhone, @PecaCodigo, @PecaNome,
                  @Valor, @Valor, @ValidoAte, @CriadoEm);
             """,
             db,
@@ -118,9 +118,9 @@ public class ValeAB(Connection connection)
         insert.Parameters.AddWithValue("@CompanyId", companyId);
         insert.Parameters.AddWithValue("@DevolucaoId", devolucaoId);
         insert.Parameters.AddWithValue("@SaleNumber", saleNumber);
-        insert.Parameters.AddWithValue("@CustomerName", customerName.Length > 180 ? customerName[..180] : customerName);
-        var phone = (request?.CustomerPhone ?? string.Empty).Trim();
-        insert.Parameters.AddWithValue("@CustomerPhone", phone.Length > 30 ? phone[..30] : phone);
+        insert.Parameters.AddWithValue("@CustomerDocument", document);
+        insert.Parameters.AddWithValue("@CustomerName", customerName);
+        insert.Parameters.AddWithValue("@CustomerPhone", customerPhone);
         insert.Parameters.AddWithValue("@PecaCodigo", productCode);
         insert.Parameters.AddWithValue("@PecaNome", productName);
         insert.Parameters.AddWithValue("@Valor", amount);
@@ -128,6 +128,85 @@ public class ValeAB(Connection connection)
         insert.Parameters.AddWithValue("@CriadoEm", now);
         await insert.ExecuteNonQueryAsync();
         return code;
+    }
+
+    /// <summary>
+    /// Acha o cliente pelo CPF ou cria o cadastro na mesma transação. O nome de quem já é cliente nunca é alterado;
+    /// o celular só é preenchido quando está vazio no cadastro.
+    /// </summary>
+    private static async Task<(string Name, string Phone)> ObterOuCadastrarClienteAsync(
+        SqlConnection db,
+        SqlTransaction transaction,
+        string companyId,
+        string document,
+        string? typedName,
+        string? typedPhone)
+    {
+        var phone = (typedPhone ?? string.Empty).Trim();
+        if (phone.Length > 30) phone = phone[..30];
+
+        string? id = null;
+        var name = string.Empty;
+        var savedPhone = string.Empty;
+        await using (var select = new SqlCommand(
+                         """
+                         SELECT TOP 1 Id, CustomerName, COALESCE(NULLIF(Cellphone, N''), Telephone) AS Phone
+                         FROM Clientes WITH (UPDLOCK, HOLDLOCK)
+                         WHERE CompanyId = @CompanyId
+                           AND REPLACE(REPLACE(REPLACE(Document, N'.', N''), N'-', N''), N' ', N'') = @Digits;
+                         """,
+                         db,
+                         transaction))
+        {
+            select.Parameters.AddWithValue("@CompanyId", companyId);
+            select.Parameters.AddWithValue("@Digits", document.Replace(".", string.Empty).Replace("-", string.Empty));
+            await using var reader = await select.ExecuteReaderAsync();
+            if (await reader.ReadAsync())
+            {
+                id = reader.GetString(reader.GetOrdinal("Id"));
+                name = reader.GetString(reader.GetOrdinal("CustomerName"));
+                savedPhone = reader.GetString(reader.GetOrdinal("Phone"));
+            }
+        }
+
+        if (id is null)
+        {
+            name = (typedName ?? string.Empty).Trim();
+            if (name.Length < 3)
+            {
+                throw new InvalidOperationException("Este CPF ainda não está cadastrado. Informe o nome do cliente.");
+            }
+
+            if (name.Length > 180) name = name[..180];
+            await using var insert = new SqlCommand(
+                """
+                INSERT INTO Clientes (Id, CompanyId, CustomerName, Document, Cellphone)
+                VALUES (@Id, @CompanyId, @CustomerName, @Document, @Cellphone);
+                """,
+                db,
+                transaction);
+            insert.Parameters.AddWithValue("@Id", $"cl-{Guid.NewGuid():N}");
+            insert.Parameters.AddWithValue("@CompanyId", companyId);
+            insert.Parameters.AddWithValue("@CustomerName", name);
+            insert.Parameters.AddWithValue("@Document", document);
+            insert.Parameters.AddWithValue("@Cellphone", phone);
+            await insert.ExecuteNonQueryAsync();
+            return (name, phone);
+        }
+
+        if (savedPhone.Length == 0 && phone.Length > 0)
+        {
+            await using var update = new SqlCommand(
+                "UPDATE Clientes SET Cellphone = @Cellphone WHERE Id = @Id AND CompanyId = @CompanyId;",
+                db,
+                transaction);
+            update.Parameters.AddWithValue("@Cellphone", phone);
+            update.Parameters.AddWithValue("@Id", id);
+            update.Parameters.AddWithValue("@CompanyId", companyId);
+            await update.ExecuteNonQueryAsync();
+        }
+
+        return (name, phone.Length > 0 ? phone : savedPhone);
     }
 
     /// <summary>

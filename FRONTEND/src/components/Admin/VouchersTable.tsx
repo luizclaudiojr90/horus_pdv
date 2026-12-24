@@ -1,6 +1,6 @@
 /**
  * Arquivo: src/components/Admin/VouchersTable.tsx
- * Objetivo: lista vales-troca, com destaque para famílias cuja peça esperada já chegou.
+ * Objetivo: lista vales-troca, com destaque para clientes cuja peça esperada já chegou.
  * Entradas esperadas: recebe os vales e o callback para abrir um deles.
  */
 import { useState } from "react";
@@ -30,7 +30,7 @@ export default function VouchersTable({ vouchers, onOpen }: VouchersTableProps) 
           <thead className="bg-bg-primary text-left text-text-secondary">
             <tr>
               <th className="px-4 py-3">Código</th>
-              <th className="px-4 py-3">Família</th>
+              <th className="px-4 py-3">Cliente</th>
               <th className="px-4 py-3">Peça esperada</th>
               <th className="px-4 py-3 text-right">Saldo</th>
               <th className="px-4 py-3">Validade</th>
@@ -44,12 +44,15 @@ export default function VouchersTable({ vouchers, onOpen }: VouchersTableProps) 
                 <td className="px-4 py-3 font-semibold text-text-primary">{voucher.code}</td>
                 <td className="px-4 py-3">
                   <span className="block text-text-primary">{voucher.customerName}</span>
+                  {voucher.customerDocument ? (
+                    <span className="block text-text-secondary">CPF {voucher.customerDocument}</span>
+                  ) : null}
                   <span className="block text-text-secondary">{voucher.customerPhone}</span>
                 </td>
                 <td className="px-4 py-3">
                   {voucher.awaitedProductName || "-"}
                   {voucher.status === "ABERTO" && (voucher.awaitedStock ?? 0) > 0 ? (
-                    <span className="block font-semibold text-success">Já tem em estoque: avise a família</span>
+                    <span className="block font-semibold text-success">Já tem em estoque: avise o cliente</span>
                   ) : null}
                 </td>
                 <td className="px-4 py-3 text-right font-semibold text-text-primary">

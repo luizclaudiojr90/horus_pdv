@@ -812,3 +812,7 @@ BEGIN
     );
 END;
 GO
+
+IF COL_LENGTH(N'Vales', N'CustomerDocument') IS NULL
+    ALTER TABLE Vales ADD CustomerDocument NVARCHAR(20) NOT NULL CONSTRAINT DF_Vales_CustomerDocument DEFAULT N'';
+GO

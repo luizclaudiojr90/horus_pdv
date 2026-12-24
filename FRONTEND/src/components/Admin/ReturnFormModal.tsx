@@ -7,11 +7,13 @@ import { Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import LoadingButton from "@/components/Loading/LoadingButton";
 import { Toast } from "@/hooks/Dialog";
+import { customerService, type CustomerDto } from "@/services/api/customerService";
 import { productService, type ProductDto } from "@/services/api/productService";
 import type { VoucherDto } from "@/services/api/voucherService";
 import { returnService, type ReturnableItemDto, type ReturnableSaleDto } from "@/services/api/returnService";
 import { salesHistoryService, type SaleHistoryDto } from "@/services/api/salesHistoryService";
-import { formatMoneyBr, maskCellphoneBr, parseMoneyBr } from "@/utils/inputMasks";
+import { formatMoneyBr, maskCellphoneBr, maskCpf, onlyDigits, parseMoneyBr } from "@/utils/inputMasks";
+import { isValidCpf } from "@/utils/validators";
 
 type ReturnFormModalProps = {
   onClose: () => void;
@@ -50,8 +52,10 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
   const [newLines, setNewLines] = useState<NewLine[]>([]);
   const [method, setMethod] = useState("");
   const [reason, setReason] = useState("");
-  const [familyName, setFamilyName] = useState("");
-  const [familyPhone, setFamilyPhone] = useState("");
+  const [customers, setCustomers] = useState<CustomerDto[]>([]);
+  const [customerCpf, setCustomerCpf] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [awaitedCode, setAwaitedCode] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -59,6 +63,8 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
   useEffect(() => {
     salesHistoryService.list().then(setSales).catch(() => setErrorMessage("Não foi possível carregar as vendas."));
     productService.list().then((data) => setProducts(data ?? [])).catch(() => setProducts([]));
+    // Sem a lista, a API ainda reconhece o CPF já cadastrado ao registrar.
+    customerService.list().then((data) => setCustomers(data ?? [])).catch(() => setCustomers([]));
   }, []);
 
   const saleOptions = useMemo(() => {
@@ -99,6 +105,10 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
   // O vale só existe quando a loja deve valor ao cliente; se a conta virar, a escolha deixa de valer.
   const activeMethod = method === "vale" && difference >= 0 ? "" : method;
   const usesVoucher = activeMethod === "vale";
+  const cpfIsValid = isValidCpf(customerCpf);
+  const knownCustomer = cpfIsValid
+    ? customers.find((customer) => onlyDigits(customer.document) === onlyDigits(customerCpf))
+    : undefined;
   const hasReturned = Object.keys(returned).length > 0;
 
   const selectSale = async (saleNumber: string) => {
@@ -109,7 +119,9 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
       setReturned({});
       setNewLines([]);
       setMethod("");
-      setFamilyName(data && data.customerName !== "Consumidor" ? data.customerName : "");
+      setCustomerCpf(data && isValidCpf(data.customerCpf) ? maskCpf(data.customerCpf) : "");
+      setCustomerName(data && data.customerName !== "Consumidor" ? data.customerName : "");
+      setCustomerPhone("");
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Erro ao abrir a venda.");
     }
@@ -157,8 +169,12 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
       return;
     }
 
-    if (usesVoucher && !familyName.trim()) {
-      setErrorMessage("Informe o nome da família para emitir o vale-troca.");
+    if (usesVoucher && !cpfIsValid) {
+      setErrorMessage("Informe um CPF válido para emitir o vale-troca.");
+      return;
+    }
+    if (usesVoucher && !knownCustomer && customerName.trim().length < 3) {
+      setErrorMessage("Este CPF ainda não está cadastrado. Informe o nome do cliente.");
       return;
     }
 
@@ -176,8 +192,9 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
         ...(usesVoucher
           ? {
               voucher: {
-                customerName: familyName.trim(),
-                customerPhone: familyPhone.trim(),
+                customerDocument: customerCpf,
+                customerName: knownCustomer?.customerName ?? customerName.trim(),
+                customerPhone: customerPhone.trim(),
                 awaitedProductCode: awaitedCode,
               },
             }
@@ -459,24 +476,49 @@ export default function ReturnFormModal({ onClose, onRegistered }: ReturnFormMod
                       </label>
                       {usesVoucher ? (
                         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                          <label className="block">
-                            <span className="mb-1.5 block font-medium text-text-secondary">Nome da família *</span>
+                          <label className="block sm:col-span-2">
+                            <span className="mb-1.5 block font-medium text-text-secondary">CPF do cliente *</span>
                             <input
-                              value={familyName}
-                              onChange={(event) => setFamilyName(event.target.value)}
-                              maxLength={180}
+                              value={customerCpf}
+                              inputMode="numeric"
+                              onChange={(event) => setCustomerCpf(maskCpf(event.target.value))}
                               className="input-field w-full"
+                              placeholder="000.000.000-00"
                             />
                           </label>
-                          <label className="block">
-                            <span className="mb-1.5 block font-medium text-text-secondary">WhatsApp (opcional)</span>
-                            <input
-                              value={familyPhone}
-                              inputMode="tel"
-                              onChange={(event) => setFamilyPhone(maskCellphoneBr(event.target.value))}
-                              className="input-field w-full"
-                            />
-                          </label>
+                          {knownCustomer ? (
+                            <p className="rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-text-primary sm:col-span-2">
+                              Cliente cadastrado: <strong>{knownCustomer.customerName}</strong>
+                              {knownCustomer.cellphone ? ` · ${knownCustomer.cellphone}` : ""}
+                            </p>
+                          ) : null}
+                          {cpfIsValid && !knownCustomer ? (
+                            <>
+                              <p className="text-text-secondary sm:col-span-2">
+                                CPF ainda não cadastrado. Preencha abaixo para já criar o cadastro do cliente.
+                              </p>
+                              <label className="block">
+                                <span className="mb-1.5 block font-medium text-text-secondary">Nome do cliente *</span>
+                                <input
+                                  value={customerName}
+                                  onChange={(event) => setCustomerName(event.target.value)}
+                                  maxLength={180}
+                                  className="input-field w-full"
+                                />
+                              </label>
+                            </>
+                          ) : null}
+                          {cpfIsValid && !knownCustomer?.cellphone ? (
+                            <label className="block">
+                              <span className="mb-1.5 block font-medium text-text-secondary">WhatsApp (opcional)</span>
+                              <input
+                                value={customerPhone}
+                                inputMode="tel"
+                                onChange={(event) => setCustomerPhone(maskCellphoneBr(event.target.value))}
+                                className="input-field w-full"
+                              />
+                            </label>
+                          ) : null}
                           <label className="block sm:col-span-2">
                             <span className="mb-1.5 block font-medium text-text-secondary">
                               Peça que está esperando (opcional)

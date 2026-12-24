@@ -28,5 +28,20 @@ public static class ValeRegras
     public static string ResolverStatus(decimal balance, DateOnly validUntil, DateOnly today)
         => balance <= 0m ? "USADO" : validUntil < today ? "VENCIDO" : "ABERTO";
 
+    /// <summary>Confere os dígitos do CPF e devolve no formato 000.000.000-00, ou null quando é inválido.</summary>
+    public static string? FormatarCpf(string? value)
+    {
+        var digits = (value ?? string.Empty).Where(char.IsAsciiDigit).Select(ch => ch - '0').ToArray();
+        if (digits.Length != 11 || digits.Distinct().Count() == 1) return null;
+        for (var size = 9; size <= 10; size += 1)
+        {
+            var rest = digits.Take(size).Select((digit, index) => digit * (size + 1 - index)).Sum() * 10 % 11 % 10;
+            if (rest != digits[size]) return null;
+        }
+
+        var text = string.Concat(digits);
+        return $"{text[..3]}.{text[3..6]}.{text[6..9]}-{text[9..]}";
+    }
+
     public static decimal CalcularUso(decimal balance, decimal saleTotal) => Math.Min(balance, saleTotal);
 }

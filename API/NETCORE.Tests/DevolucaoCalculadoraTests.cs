@@ -89,6 +89,16 @@ public class ValeRegrasTests
     public void Codigo_AceitaFormasComunsDeDigitar(string typed)
         => Assert.Equal("VT-7K4M9", HORUSPDV_API.Services.Vales.ValeRegras.NormalizarCodigo(typed));
 
+    [Theory]
+    [InlineData("529.982.247-25", "529.982.247-25")]
+    [InlineData("52998224725", "529.982.247-25")]
+    [InlineData("529.982.247-24", null)]
+    [InlineData("111.111.111-11", null)]
+    [InlineData("5299822472", null)]
+    [InlineData("", null)]
+    public void Cpf_ConfereDigitosEFormata(string typed, string? expected)
+        => Assert.Equal(expected, HORUSPDV_API.Services.Vales.ValeRegras.FormatarCpf(typed));
+
     [Fact]
     public void Status_AceitaOValeNoDiaDaValidade()
     {

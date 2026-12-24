@@ -7,6 +7,9 @@ namespace HORUSPDV_API.Models.Requests;
 
 public class ValeEmissaoRequest
 {
+    /// <summary>CPF do cliente. Identifica o cadastro existente ou cria um novo.</summary>
+    public string CustomerDocument { get; set; } = string.Empty;
+    /// <summary>Usado só quando o CPF ainda não está cadastrado.</summary>
     public string CustomerName { get; set; } = string.Empty;
     public string CustomerPhone { get; set; } = string.Empty;
     /// <summary>Produto (peça/tamanho) que o cliente está esperando chegar. Opcional.</summary>

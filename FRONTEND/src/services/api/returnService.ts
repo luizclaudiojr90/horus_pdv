@@ -58,7 +58,13 @@ export type RegisterReturnPayload = {
   reason: string;
   returnedItems: Array<{ itemId: string; quantity: number; returnToStock: boolean }>;
   newItems: Array<{ productCode: string; quantity: number }>;
-  voucher?: { customerName: string; customerPhone: string; awaitedProductCode: string };
+  /** O CPF acha o cliente cadastrado; nome e telefone criam o cadastro quando ele ainda não existe. */
+  voucher?: {
+    customerDocument: string;
+    customerName: string;
+    customerPhone: string;
+    awaitedProductCode: string;
+  };
 };
 
 export const returnService = {

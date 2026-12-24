@@ -9,6 +9,7 @@ public class ValeAD
 {
     public string Code { get; set; } = string.Empty;
     public string SaleNumber { get; set; } = string.Empty;
+    public string CustomerDocument { get; set; } = string.Empty;
     public string CustomerName { get; set; } = string.Empty;
     public string CustomerPhone { get; set; } = string.Empty;
     public string AwaitedProductCode { get; set; } = string.Empty;

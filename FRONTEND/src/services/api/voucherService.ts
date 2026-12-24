@@ -10,6 +10,8 @@ const VALE_API_URL = import.meta.env.VITE_VALE_API_URL ?? "http://localhost:5260
 export type VoucherDto = {
   code: string;
   saleNumber: string;
+  /** CPF formatado; vazio nos vales antigos. */
+  customerDocument?: string;
   customerName: string;
   customerPhone: string;
   awaitedProductCode: string;

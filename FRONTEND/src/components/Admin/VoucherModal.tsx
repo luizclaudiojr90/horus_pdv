@@ -123,6 +123,9 @@ export default function VoucherModal({ voucher, onClose, onExtended }: VoucherMo
           <p className="text-3xl font-bold text-text-primary">{voucher.code}</p>
           <p className="mt-1 text-xl font-semibold text-success">R$ {formatMoneyBr(voucher.balance)}</p>
           <p className="mt-3 text-sm text-text-primary">{voucher.customerName}</p>
+          {voucher.customerDocument ? (
+            <p className="text-sm text-text-secondary">CPF {voucher.customerDocument}</p>
+          ) : null}
           {voucher.awaitedProductName ? (
             <p className="text-sm text-text-secondary">Aguardando: {voucher.awaitedProductName}</p>
           ) : null}

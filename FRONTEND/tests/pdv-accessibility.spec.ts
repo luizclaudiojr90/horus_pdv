@@ -345,6 +345,75 @@ test.describe("Acessibilidade e Redesenho da Frente de Caixa", () => {
     expect(sales[0]).toMatchObject({ paymentType: "dinheiro", voucherAmount: 10 });
   });
 
+  test("vale-troca na devolução usa o CPF e aproveita ou cria o cadastro do cliente", async ({ page }) => {
+    await installApiMocks(page);
+    const registered: Array<{ voucher: Record<string, string> }> = [];
+    await page.route(/\/api\/(HistoricoVendas|Devolucao|Vale|Cliente)/, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const headers = {
+        "access-control-allow-origin": request.headers()["origin"] ?? "http://127.0.0.1:4173",
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "Content-Type, Authorization",
+      };
+      if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      const sale = { saleNumber: "15047", customerName: "Consumidor", customerCpf: "-", saleDate: "24/12/2026 06:51:51" };
+      let data: unknown = [];
+      if (path.endsWith("/HistoricoVendas")) {
+        data = [{ ...sale, productName: "Camisa Azul 2", totalAmount: "50,00" }];
+      } else if (path.includes("/Devolucao/venda/")) {
+        data = {
+          ...sale,
+          items: [
+            {
+              itemId: "i1", productCode: "CAM", productName: "Camisa Azul 2", quantity: 1, itemTotal: 50,
+              availableQuantity: 1, availableTotal: 50, fromExchange: false,
+            },
+          ],
+        };
+      } else if (path.endsWith("/Cliente")) {
+        data = [{ id: "cl-1", customerName: "Maria Teste", document: "529.982.247-25", cellphone: "(81) 99999-0000" }];
+      } else if (path.endsWith("/Devolucao") && request.method() === "POST") {
+        registered.push(request.postDataJSON());
+        data = { id: "dev-1", voucher: null };
+      }
+      return route.fulfill({ json: { success: true, message: "", data }, headers });
+    });
+    await seedAuthenticatedSession(page, { activePage: "devolucoes" });
+    await page.goto("/");
+
+    const openVoucherForm = async () => {
+      await page.getByRole("button", { name: /nova troca/i }).click();
+      await page.getByRole("button", { name: /Venda 15047/ }).click();
+      await page.getByRole("checkbox", { name: /Camisa Azul 2/ }).check();
+      await page.getByLabel("Como você devolveu?").selectOption("vale");
+    };
+    const confirm = page.getByRole("button", { name: "Confirmar devolução" });
+
+    // CPF inválido não registra; CPF cadastrado traz o cliente sem pedir o nome.
+    await openVoucherForm();
+    await page.getByLabel(/CPF do cliente/).fill("52998224724");
+    await confirm.click();
+    await expect(page.getByRole("alert")).toHaveText(/CPF válido/);
+    await page.getByLabel(/CPF do cliente/).fill("52998224725");
+    await expect(page.getByText("Maria Teste")).toBeVisible();
+    await expect(page.getByLabel(/Nome do cliente/)).toBeHidden();
+    await confirm.click();
+    await expect.poll(() => registered.length).toBe(1);
+    expect(registered[0].voucher).toMatchObject({ customerDocument: "529.982.247-25", customerName: "Maria Teste" });
+
+    // CPF novo pede o nome para criar o cadastro.
+    await openVoucherForm();
+    await page.getByLabel(/CPF do cliente/).fill("11144477735");
+    await confirm.click();
+    await expect(page.getByRole("alert")).toHaveText(/ainda não está cadastrado/);
+    await page.getByLabel(/Nome do cliente/).fill("João Teste");
+    await confirm.click();
+    await expect.poll(() => registered.length).toBe(2);
+    expect(registered[1].voucher).toMatchObject({ customerDocument: "111.444.777-35", customerName: "João Teste" });
+  });
+
   test("PIX de um pagamento dividido cobra só a parte dele e espera o operador confirmar", async ({ page }) => {
     await installApiMocks(page);
     let chargedCents = 0;

@@ -24,8 +24,9 @@ Página inicial do projeto: https://flaviooliveira.dev/horus-pdv/
 **Vale-troca**
 
 - Emitido na devolução, com código próprio, saldo e validade de 6 meses. O administrador pode mudar a validade.
+- Identificado pelo CPF: aproveita o cadastro do cliente ou cria um novo na hora.
 - Pode registrar a peça que o cliente está esperando, com o estoque atual dela.
-- Usado na frente de caixa, por inteiro ou em parte; o restante da venda é pago em outra forma.
+- Usado na frente de caixa, por inteiro ou em parte; o restante da venda é pago em outra forma, que o operador precisa informar.
 
 **Pagamento dividido**
 
