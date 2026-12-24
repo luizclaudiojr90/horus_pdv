@@ -40,6 +40,8 @@ export type SaleReceipt = {
   paymentLabel: string;
   operatorName: string;
   subtotal: number;
+  /** Parte do total paga com vale-troca. */
+  voucherAmount?: number;
   cashGiven: number;
   change: number;
   items: SaleReceiptItem[];
@@ -141,6 +143,12 @@ function buildReceiptPrintHtml(receipt: SaleReceipt, formatMoney: (value: number
       <div class="divider"></div>
       <section>
         <div class="line bold"><span>TOTAL</span><span>R$ ${formatMoney(receipt.subtotal)}</span></div>
+        ${
+          receipt.voucherAmount
+            ? `<div class="line"><span>Vale-troca</span><span>- R$ ${formatMoney(receipt.voucherAmount)}</span></div>
+               <div class="line"><span>Restante</span><span>R$ ${formatMoney(receipt.subtotal - receipt.voucherAmount)}</span></div>`
+            : ""
+        }
         <div class="line"><span>Pagamento</span><span>${escapeHtml(receipt.paymentLabel || "-")}</span></div>
         ${
           receipt.paymentType === "dinheiro"
@@ -261,6 +269,18 @@ export default function ReceiptPreviewModal({
                   <span>TOTAL</span>
                   <span>R$ {formatMoney(receipt.subtotal)}</span>
                 </div>
+                {receipt.voucherAmount ? (
+                  <>
+                    <div className="flex justify-between">
+                      <span>Vale-troca</span>
+                      <span>- R$ {formatMoney(receipt.voucherAmount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Restante</span>
+                      <span>R$ {formatMoney(receipt.subtotal - receipt.voucherAmount)}</span>
+                    </div>
+                  </>
+                ) : null}
                 <div className="flex justify-between">
                   <span>Pagamento</span>
                   <span>{receipt.paymentLabel}</span>

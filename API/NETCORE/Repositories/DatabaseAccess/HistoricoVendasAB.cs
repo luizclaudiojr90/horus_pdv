@@ -10,6 +10,7 @@ using HORUSPDV_API.Repositories.DataAccess;
 using HORUSPDV_API.Services.Caixa;
 using HORUSPDV_API.Services.Produtos;
 using HORUSPDV_API.Services.Security;
+using HORUSPDV_API.Services.Vales;
 using Microsoft.Data.SqlClient;
 
 namespace HORUSPDV_API.Repositories.DatabaseAccess;
@@ -22,7 +23,7 @@ public class HistoricoVendasAB(Connection connection)
     {
         const string sql = """
             SELECT v.SaleNumber, v.CustomerName, v.CustomerCpf, v.PaymentType,
-                   v.TotalAmount, v.OperatorName, v.SaleDate,
+                   v.TotalAmount, v.VoucherAmount, v.OperatorName, v.SaleDate,
                    i.ProductCode, i.ProductName, i.Quantity, i.UnitPrice, i.ItemTotal
             FROM VendaItens i
             INNER JOIN Vendas v ON v.Id = i.VendaId
@@ -79,13 +80,23 @@ public class HistoricoVendasAB(Connection connection)
             }
 
             var totalAmount = serverSaleTotal.ToString("N2", PtBr);
+            var voucherAmount = string.IsNullOrWhiteSpace(request.VoucherCode)
+                ? 0m
+                : await ValeAB.UsarAsync(
+                    db, transaction, companyId, request.VoucherCode, saleNumber, serverSaleTotal, request.VoucherAmount, now);
+            // Só o que foi pago além do vale entra no caixa e na cobrança PIX.
+            var paidAmount = (serverSaleTotal - voucherAmount).ToString("N2", PtBr);
+            if (voucherAmount == serverSaleTotal)
+            {
+                paymentType = ValeRegras.FormaAcerto;
+            }
 
             await using (var saleCommand = new SqlCommand(
                              """
                              INSERT INTO Vendas
-                                 (Id, CompanyId, CaixaSessaoId, SaleNumber, CustomerName, CustomerCpf, PaymentType, TotalAmount, OperatorName, SaleDate)
+                                 (Id, CompanyId, CaixaSessaoId, SaleNumber, CustomerName, CustomerCpf, PaymentType, TotalAmount, VoucherAmount, OperatorName, SaleDate)
                              VALUES
-                                 (@Id, @CompanyId, @CaixaSessaoId, @SaleNumber, @CustomerName, @CustomerCpf, @PaymentType, @TotalAmount, @OperatorName, @SaleDate);
+                                 (@Id, @CompanyId, @CaixaSessaoId, @SaleNumber, @CustomerName, @CustomerCpf, @PaymentType, @TotalAmount, @VoucherAmount, @OperatorName, @SaleDate);
                              """,
                              db,
                              transaction))
@@ -98,6 +109,7 @@ public class HistoricoVendasAB(Connection connection)
                 saleCommand.Parameters.AddWithValue("@CustomerCpf", customerCpf);
                 saleCommand.Parameters.AddWithValue("@PaymentType", paymentType);
                 saleCommand.Parameters.AddWithValue("@TotalAmount", totalAmount);
+                saleCommand.Parameters.AddWithValue("@VoucherAmount", voucherAmount);
                 saleCommand.Parameters.AddWithValue("@OperatorName", operatorName);
                 saleCommand.Parameters.AddWithValue("@SaleDate", now);
                 await saleCommand.ExecuteNonQueryAsync();
@@ -105,7 +117,7 @@ public class HistoricoVendasAB(Connection connection)
 
             if (!string.IsNullOrWhiteSpace(request.PaymentChargeId))
             {
-                await VincularCobrancaAsync(db, transaction, companyId, request.PaymentChargeId.Trim(), saleNumber, totalAmount);
+                await VincularCobrancaAsync(db, transaction, companyId, request.PaymentChargeId.Trim(), saleNumber, paidAmount);
             }
 
             var rows = new List<VendaHistoricoAD>();
@@ -144,6 +156,7 @@ public class HistoricoVendasAB(Connection connection)
                     CustomerCpf = customerCpf,
                     PaymentType = paymentType,
                     TotalAmount = totalAmount,
+                    VoucherAmount = voucherAmount,
                     OperatorName = operatorName,
                     ProductCode = item.ProductCode,
                     ProductName = item.ProductName,
@@ -161,7 +174,7 @@ public class HistoricoVendasAB(Connection connection)
                 openSession.SessionId,
                 saleNumber,
                 paymentType,
-                totalAmount,
+                paidAmount,
                 string.IsNullOrWhiteSpace(usuarioId) ? openSession.OperatorId : usuarioId,
                 string.IsNullOrWhiteSpace(usuarioName) ? operatorName : usuarioName,
                 now);
@@ -216,7 +229,7 @@ public class HistoricoVendasAB(Connection connection)
         }
     }
 
-    private static async Task<(string SessionId, string OperatorId)> ResolveActiveCaixaSessionAsync(
+    internal static async Task<(string SessionId, string OperatorId)> ResolveActiveCaixaSessionAsync(
         SqlConnection db,
         SqlTransaction transaction,
         string companyId,
@@ -547,6 +560,7 @@ public class HistoricoVendasAB(Connection connection)
         CustomerCpf = ReadString(reader, "CustomerCpf"),
         PaymentType = ReadString(reader, "PaymentType"),
         TotalAmount = ReadString(reader, "TotalAmount"),
+        VoucherAmount = ReadDecimal(reader, "VoucherAmount"),
         OperatorName = ReadString(reader, "OperatorName"),
         ProductCode = ReadString(reader, "ProductCode"),
         ProductName = ReadString(reader, "ProductName"),

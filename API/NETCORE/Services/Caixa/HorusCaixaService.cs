@@ -239,6 +239,18 @@ public class HorusCaixaService(ICaixaRepository caixaRepository)
         throw new InvalidOperationException(status.BlockReason);
     }
 
+    /// <summary>Dinheiro esperado na gaveta da sessão aberta; usado para validar devoluções em dinheiro.</summary>
+    public async Task<decimal> ObterSaldoDinheiroAsync(string companyId)
+    {
+        var openSession = await RequireActiveValidOpenSessionAsync(
+            companyId,
+            DateTimeOffset.Now,
+            "Abra o caixa do dia antes de registrar trocas ou devoluções.");
+        var movements = await caixaRepository.ListarMovimentacoesPorSessaoAsync(companyId, openSession.Id);
+        var salesSummary = await caixaRepository.ObterResumoVendasPorSessaoAsync(companyId, openSession.Id);
+        return ComputeLiveMetrics(openSession, movements, salesSummary).ExpectedCashAmount;
+    }
+
     public async Task<CaixaSessionSummaryDto> GetSessionSummaryAsync(
         string companyId,
         string sessionId,

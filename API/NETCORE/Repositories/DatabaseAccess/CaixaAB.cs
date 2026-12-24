@@ -232,7 +232,7 @@ public class CaixaAB(Connection connection) : ICaixaRepository
 
         await using (var vendasCmd = new SqlCommand(
                          """
-                         SELECT PaymentType, TotalAmount
+                         SELECT PaymentType, TotalAmount, VoucherAmount
                          FROM Vendas
                          WHERE CompanyId = @CompanyId AND CaixaSessaoId = @CaixaSessaoId;
                          """,
@@ -245,7 +245,8 @@ public class CaixaAB(Connection connection) : ICaixaRepository
             {
                 var payment = HorusCaixaService.NormalizePaymentMethod(ReadString(reader, "PaymentType"));
                 PtBrMoneyParser.TryParse(ReadString(reader, "TotalAmount"), out var amount);
-                AccumulateSale(summary, payment, amount);
+                // A parte paga com vale-troca não entrou no caixa.
+                AccumulateSale(summary, payment, amount - ReadDecimal(reader, "VoucherAmount"));
             }
         }
 

@@ -14,6 +14,7 @@ export type SaleHistoryDto = {
   customerCpf: string;
   paymentType: string;
   totalAmount: string;
+  voucherAmount?: number;
   operatorName: string;
   productCode: string;
   productName: string;
@@ -31,6 +32,8 @@ export type RegisterSalePayload = {
   operatorName: string;
   /** Cobrança PIX paga pelo gateway; a API só registra a venda se ela estiver paga. */
   paymentChargeId?: string;
+  voucherCode?: string;
+  voucherAmount?: number;
   items: Array<{
     productCode: string;
     productName: string;

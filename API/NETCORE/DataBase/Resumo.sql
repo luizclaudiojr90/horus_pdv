@@ -716,4 +716,85 @@ BEGIN
 END;
 GO
 
+IF OBJECT_ID(N'Devolucoes', N'U') IS NULL
+BEGIN
+    CREATE TABLE Devolucoes
+    (
+        Id NVARCHAR(40) NOT NULL CONSTRAINT PK_Devolucoes PRIMARY KEY,
+        CompanyId NVARCHAR(40) NOT NULL,
+        VendaId NVARCHAR(40) NOT NULL,
+        SaleNumber NVARCHAR(30) NOT NULL,
+        CaixaSessaoId NVARCHAR(40) NOT NULL,
+        Tipo NVARCHAR(20) NOT NULL,
+        FormaAcerto NVARCHAR(30) NOT NULL CONSTRAINT DF_Devolucoes_FormaAcerto DEFAULT N'-',
+        ValorDevolvido DECIMAL(18,2) NOT NULL,
+        ValorNovo DECIMAL(18,2) NOT NULL,
+        Diferenca DECIMAL(18,2) NOT NULL,
+        Motivo NVARCHAR(300) NOT NULL CONSTRAINT DF_Devolucoes_Motivo DEFAULT N'',
+        UsuarioId NVARCHAR(40) NOT NULL,
+        UsuarioName NVARCHAR(180) NOT NULL CONSTRAINT DF_Devolucoes_UsuarioName DEFAULT N'',
+        DataHora DATETIMEOFFSET NOT NULL,
+        CONSTRAINT FK_Devolucoes_Vendas FOREIGN KEY (VendaId) REFERENCES Vendas (Id) ON DELETE CASCADE
+    );
+    CREATE INDEX IX_Devolucoes_Company_DataHora ON Devolucoes (CompanyId, DataHora);
+    CREATE INDEX IX_Devolucoes_VendaId ON Devolucoes (VendaId);
+END;
 
+IF OBJECT_ID(N'DevolucaoItens', N'U') IS NULL
+BEGIN
+    CREATE TABLE DevolucaoItens
+    (
+        Id NVARCHAR(40) NOT NULL CONSTRAINT PK_DevolucaoItens PRIMARY KEY,
+        DevolucaoId NVARCHAR(40) NOT NULL,
+        Direcao NVARCHAR(10) NOT NULL,
+        OrigemItemId NVARCHAR(40) NULL,
+        ProductCode NVARCHAR(80) NOT NULL,
+        ProductName NVARCHAR(180) NOT NULL,
+        Quantity DECIMAL(12,3) NOT NULL,
+        UnitCostPrice NVARCHAR(30) NOT NULL CONSTRAINT DF_DevolucaoItens_UnitCostPrice DEFAULT N'0,00',
+        ItemTotal DECIMAL(18,2) NOT NULL,
+        RetornaEstoque BIT NOT NULL CONSTRAINT DF_DevolucaoItens_RetornaEstoque DEFAULT 0,
+        CONSTRAINT FK_DevolucaoItens_Devolucoes FOREIGN KEY (DevolucaoId) REFERENCES Devolucoes (Id) ON DELETE CASCADE
+    );
+    CREATE INDEX IX_DevolucaoItens_DevolucaoId ON DevolucaoItens (DevolucaoId);
+END;
+GO
+
+IF COL_LENGTH(N'Vendas', N'VoucherAmount') IS NULL
+    ALTER TABLE Vendas ADD VoucherAmount DECIMAL(18,2) NOT NULL CONSTRAINT DF_Vendas_VoucherAmount DEFAULT 0;
+
+IF OBJECT_ID(N'Vales', N'U') IS NULL
+BEGIN
+    CREATE TABLE Vales
+    (
+        Codigo NVARCHAR(20) NOT NULL CONSTRAINT PK_Vales PRIMARY KEY,
+        CompanyId NVARCHAR(40) NOT NULL,
+        DevolucaoId NVARCHAR(40) NOT NULL,
+        SaleNumber NVARCHAR(30) NOT NULL,
+        CustomerName NVARCHAR(180) NOT NULL,
+        CustomerPhone NVARCHAR(30) NOT NULL CONSTRAINT DF_Vales_CustomerPhone DEFAULT N'',
+        PecaCodigo NVARCHAR(80) NOT NULL CONSTRAINT DF_Vales_PecaCodigo DEFAULT N'',
+        PecaNome NVARCHAR(180) NOT NULL CONSTRAINT DF_Vales_PecaNome DEFAULT N'',
+        ValorInicial DECIMAL(18,2) NOT NULL,
+        Saldo DECIMAL(18,2) NOT NULL CONSTRAINT CK_Vales_Saldo CHECK (Saldo >= 0),
+        ValidoAte DATE NOT NULL,
+        CriadoEm DATETIMEOFFSET NOT NULL,
+        CONSTRAINT FK_Vales_Devolucoes FOREIGN KEY (DevolucaoId) REFERENCES Devolucoes (Id) ON DELETE CASCADE
+    );
+    CREATE INDEX IX_Vales_Company_CriadoEm ON Vales (CompanyId, CriadoEm);
+END;
+
+IF OBJECT_ID(N'ValeUsos', N'U') IS NULL
+BEGIN
+    CREATE TABLE ValeUsos
+    (
+        Id NVARCHAR(40) NOT NULL CONSTRAINT PK_ValeUsos PRIMARY KEY,
+        Codigo NVARCHAR(20) NOT NULL,
+        SaleNumber NVARCHAR(30) NOT NULL,
+        Valor DECIMAL(18,2) NOT NULL,
+        DataHora DATETIMEOFFSET NOT NULL,
+        CONSTRAINT FK_ValeUsos_Vales FOREIGN KEY (Codigo) REFERENCES Vales (Codigo) ON DELETE CASCADE
+    );
+    CREATE INDEX IX_ValeUsos_Codigo ON ValeUsos (Codigo);
+END;
+GO

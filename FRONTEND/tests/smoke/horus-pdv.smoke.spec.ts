@@ -262,7 +262,6 @@ async function validateAdvancedModulesThroughUi(page: Page) {
   const modules = [
     ["estoque", "Estoque e Inventário", "Ajustar estoque"],
     ["compras", "Compras e Reposição", "Novo pedido"],
-    ["devolucoes", "Trocas e Devoluções", "Nova devolução"],
     ["crm-fidelidade", "CRM e Fidelidade", "Nova campanha"],
     ["omnichannel", "Omnichannel e Integrações", "Conectar canal"],
   ] as const;

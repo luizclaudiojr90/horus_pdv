@@ -14,6 +14,10 @@ public class VendaRequest
     public string OperatorName { get; set; } = string.Empty;
     /// <summary>Cobrança PIX paga pelo gateway; quando informada, a venda só é registrada se ela estiver paga.</summary>
     public string PaymentChargeId { get; set; } = string.Empty;
+    /// <summary>Vale-troca usado na venda; o restante é pago em PaymentType.</summary>
+    public string VoucherCode { get; set; } = string.Empty;
+    /// <summary>Valor do vale mostrado ao operador; a API recusa a venda se o saldo tiver mudado.</summary>
+    public decimal VoucherAmount { get; set; }
     public List<VendaItemRequest> Items { get; set; } = [];
 }
 

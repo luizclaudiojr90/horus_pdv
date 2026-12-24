@@ -73,7 +73,7 @@ public class RelatorioAB(Connection connection)
             .Select(group =>
             {
                 var total = group.Sum(item => item.TotalAmount);
-                var count = group.Select(item => item.SaleNumber).Distinct().Count();
+                var count = CountSales(group);
                 return Row(
                     ("periodo", group.Key.Label),
                     ("vendas", count),
@@ -96,7 +96,9 @@ public class RelatorioAB(Connection connection)
                 ("data", item.SaleDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")),
                 ("cliente", item.CustomerName),
                 ("pagamento", item.PaymentType),
-                ("produto", item.ProductName),
+                ("produto", item.AdjustmentId.Length == 0
+                    ? item.ProductName
+                    : $"{(item.Quantity < 0m ? "Devolução" : "Troca")}: {item.ProductName}"),
                 ("quantidade", item.Quantity),
                 ("total", FormatMoney(item.ItemTotal))))
             .ToList();
@@ -133,7 +135,7 @@ public class RelatorioAB(Connection connection)
             .Select(group =>
             {
                 var total = group.Sum(item => item.TotalAmount);
-                var count = group.Select(item => item.SaleNumber).Distinct().Count();
+                var count = CountSales(group);
                 return Row(
                     ("cliente", group.Key),
                     ("compras", count),
@@ -316,7 +318,7 @@ public class RelatorioAB(Connection connection)
         var groupBy = GetString(filters, "groupBy", "daily");
 
         var items = sales
-            .Where(s => !string.IsNullOrWhiteSpace(s.ProductCode) && s.Quantity > 0)
+            .Where(s => !string.IsNullOrWhiteSpace(s.ProductCode) && s.Quantity != 0m)
             .Select(s => new LucroItemInput(
                 s.SaleNumber,
                 s.SaleDate,
@@ -325,7 +327,8 @@ public class RelatorioAB(Connection connection)
                 s.Quantity,
                 s.UnitPrice,
                 s.UnitCostPrice,
-                s.ItemTotal))
+                s.ItemTotal,
+                s.AdjustmentId.Length > 0))
             .ToList();
 
         var result = CalcularLucroReal(items, viewMode, groupBy);
@@ -339,7 +342,7 @@ public class RelatorioAB(Connection connection)
         var regime = GetString(filters, "regime", "competencia");
 
         var sales = FilterSales(await ListarVendasAsync(companyId), filters, includeItems: true)
-            .Where(s => !string.IsNullOrWhiteSpace(s.ProductCode) && s.Quantity > 0)
+            .Where(s => !string.IsNullOrWhiteSpace(s.ProductCode) && s.Quantity != 0m)
             .Select(s => new LucroItemInput(
                 s.SaleNumber,
                 s.SaleDate,
@@ -348,7 +351,8 @@ public class RelatorioAB(Connection connection)
                 s.Quantity,
                 s.UnitPrice,
                 s.UnitCostPrice,
-                s.ItemTotal))
+                s.ItemTotal,
+                s.AdjustmentId.Length > 0))
             .ToList();
 
         var expenses = await ListarDespesasAsync(companyId);
@@ -369,7 +373,7 @@ public class RelatorioAB(Connection connection)
                 .Select(g =>
                 {
                     var qty = g.Sum(x => x.Quantity);
-                    var revenue = g.Sum(x => x.ItemTotal > 0m ? x.ItemTotal : x.UnitPrice * x.Quantity);
+                    var revenue = g.Sum(x => x.ItemTotal != 0m ? x.ItemTotal : x.UnitPrice * x.Quantity);
                     var cmv = g.Sum(x => x.UnitCostPrice * x.Quantity);
                     var grossProfit = revenue - cmv;
                     var margin = revenue > 0m
@@ -408,8 +412,8 @@ public class RelatorioAB(Connection connection)
             .OrderBy(g => g.Key.Sort)
             .Select(g =>
             {
-                var salesCount = g.Select(x => x.SaleNumber).Distinct().Count();
-                var revenue = g.Sum(x => x.ItemTotal > 0m ? x.ItemTotal : x.UnitPrice * x.Quantity);
+                var salesCount = g.Where(x => !x.IsAdjustment).Select(x => x.SaleNumber).Distinct().Count();
+                var revenue = g.Sum(x => x.ItemTotal != 0m ? x.ItemTotal : x.UnitPrice * x.Quantity);
                 var cmv = g.Sum(x => x.UnitCostPrice * x.Quantity);
                 var grossProfit = revenue - cmv;
                 var margin = revenue > 0m
@@ -462,7 +466,7 @@ public class RelatorioAB(Connection connection)
             })
             .ToList();
 
-        var grossRevenue = salesList.Sum(s => s.ItemTotal > 0m ? s.ItemTotal : s.UnitPrice * s.Quantity);
+        var grossRevenue = salesList.Sum(s => s.ItemTotal != 0m ? s.ItemTotal : s.UnitPrice * s.Quantity);
         var cmv = salesList.Sum(s => s.UnitCostPrice * s.Quantity);
         var grossProfit = grossRevenue - cmv;
         var totalExpenses = filteredExpenses.Sum(e => e.Amount);
@@ -533,26 +537,75 @@ public class RelatorioAB(Connection connection)
             await ensureCmd.ExecuteNonQueryAsync();
         }
 
-        await using var command = new SqlCommand(sql, db);
+        var rows = new List<ReportSaleRow>();
+        await using (var command = new SqlCommand(sql, db))
+        {
+            command.Parameters.AddWithValue("@CompanyId", companyId);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var unitCost = ParseMoney(ReadString(reader, "EffectiveUnitCostPrice"));
+                rows.Add(new ReportSaleRow(
+                    ReadString(reader, "SaleNumber"),
+                    ReadString(reader, "CustomerName"),
+                    ReadString(reader, "CustomerCpf"),
+                    NormalizePaymentType(ReadString(reader, "PaymentType")),
+                    ParseMoney(ReadString(reader, "TotalAmount")),
+                    reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")),
+                    ReadString(reader, "ProductCode"),
+                    ReadString(reader, "ProductName"),
+                    ReadDecimal(reader, "Quantity"),
+                    ParseMoney(ReadString(reader, "UnitPrice")),
+                    unitCost,
+                    ParseMoney(ReadString(reader, "ItemTotal"))));
+            }
+        }
+
+        rows.AddRange(await ListarAjustesAsync(db, companyId));
+        return rows;
+    }
+
+    /// <summary>
+    /// Trocas e devoluções entram na data em que aconteceram: peça devolvida como negativo, peça nova como positivo.
+    /// Peça com defeito (que não volta ao estoque) não reduz o custo.
+    /// </summary>
+    private static async Task<List<ReportSaleRow>> ListarAjustesAsync(SqlConnection db, string companyId)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT d.Id, d.SaleNumber, v.CustomerName, v.CustomerCpf, d.Diferenca, d.DataHora,
+                   CASE WHEN d.FormaAcerto = N'-' THEN v.PaymentType ELSE d.FormaAcerto END AS PaymentType,
+                   i.Direcao, i.ProductCode, i.ProductName, i.Quantity, i.UnitCostPrice, i.ItemTotal, i.RetornaEstoque
+            FROM Devolucoes d
+            INNER JOIN DevolucaoItens i ON i.DevolucaoId = d.Id
+            INNER JOIN Vendas v ON v.Id = d.VendaId
+            WHERE d.CompanyId = @CompanyId;
+            """,
+            db);
         command.Parameters.AddWithValue("@CompanyId", companyId);
         await using var reader = await command.ExecuteReaderAsync();
         var rows = new List<ReportSaleRow>();
         while (await reader.ReadAsync())
         {
-            var unitCost = ParseMoney(ReadString(reader, "EffectiveUnitCostPrice"));
+            var returned = ReadString(reader, "Direcao") == "ENTRADA";
+            var sign = returned ? -1m : 1m;
+            var quantity = ReadDecimal(reader, "Quantity");
+            var itemTotal = ReadDecimal(reader, "ItemTotal");
+            var defective = returned && !reader.GetBoolean(reader.GetOrdinal("RetornaEstoque"));
             rows.Add(new ReportSaleRow(
                 ReadString(reader, "SaleNumber"),
                 ReadString(reader, "CustomerName"),
                 ReadString(reader, "CustomerCpf"),
                 NormalizePaymentType(ReadString(reader, "PaymentType")),
-                ParseMoney(ReadString(reader, "TotalAmount")),
-                reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")),
+                ReadDecimal(reader, "Diferenca"),
+                reader.GetDateTimeOffset(reader.GetOrdinal("DataHora")),
                 ReadString(reader, "ProductCode"),
                 ReadString(reader, "ProductName"),
-                ReadDecimal(reader, "Quantity"),
-                ParseMoney(ReadString(reader, "UnitPrice")),
-                unitCost,
-                ParseMoney(ReadString(reader, "ItemTotal"))));
+                sign * quantity,
+                quantity == 0m ? 0m : itemTotal / quantity,
+                defective ? 0m : ParseMoney(ReadString(reader, "UnitCostPrice")),
+                sign * itemTotal,
+                ReadString(reader, "Id")));
         }
 
         return rows;
@@ -707,7 +760,7 @@ public class RelatorioAB(Connection connection)
             var salesCredit = 0m;
             await using (var salesCmd = new SqlCommand(
                              """
-                             SELECT PaymentType, TotalAmount
+                             SELECT PaymentType, TotalAmount, VoucherAmount
                              FROM Vendas
                              WHERE CompanyId = @CompanyId AND CaixaSessaoId = @CaixaSessaoId;
                              """,
@@ -719,7 +772,7 @@ public class RelatorioAB(Connection connection)
                 while (await salesReader.ReadAsync())
                 {
                     var payment = NormalizePaymentFilter(ReadString(salesReader, "PaymentType"));
-                    var amount = ParseMoney(ReadString(salesReader, "TotalAmount"));
+                    var amount = ParseMoney(ReadString(salesReader, "TotalAmount")) - ReadDecimalColumn(salesReader, "VoucherAmount");
                     if (payment == "cash") salesCash += amount;
                     else if (payment == "pix") salesPix += amount;
                     else if (payment == "debit") salesDebit += amount;
@@ -759,7 +812,7 @@ public class RelatorioAB(Connection connection)
         if (!includeItems)
         {
             filtered = filtered
-                .GroupBy(item => item.SaleNumber)
+                .GroupBy(item => (item.SaleNumber, item.AdjustmentId))
                 .Select(group => group.First());
         }
 
@@ -907,7 +960,12 @@ public class RelatorioAB(Connection connection)
         decimal Quantity,
         decimal UnitPrice,
         decimal UnitCostPrice,
-        decimal ItemTotal);
+        decimal ItemTotal,
+        // Preenchido nas linhas de troca/devolução, que ajustam valores mas não contam como nova venda.
+        string AdjustmentId = "");
+
+    private static int CountSales(IEnumerable<ReportSaleRow> rows)
+        => rows.Where(item => item.AdjustmentId.Length == 0).Select(item => item.SaleNumber).Distinct().Count();
 
     private sealed record ReportProductRow(
         string Code,
@@ -958,7 +1016,8 @@ public class RelatorioAB(Connection connection)
         decimal Quantity,
         decimal UnitPrice,
         decimal UnitCostPrice,
-        decimal ItemTotal);
+        decimal ItemTotal,
+        bool IsAdjustment = false);
 
     public sealed record DespesaDreInput(
         string Category,

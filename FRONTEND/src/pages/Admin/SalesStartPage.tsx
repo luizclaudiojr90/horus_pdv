@@ -68,6 +68,7 @@ import {
   setScannerAutoFocusEnabled,
 } from "@/utils/pdvPreferences";
 import { canOverrideFixedPrice, getStoredUserRole } from "@/utils/roles";
+import { voucherService, type VoucherDto } from "@/services/api/voucherService";
 import { computeLineTotal, parseScaleBarcode, roundQuantity } from "@/utils/scaleBarcode";
 
 type SalesStartPageProps = {
@@ -203,6 +204,9 @@ export default function SalesStartPage({
   const [paymentType, setPaymentType] = useState<PaymentType>("dinheiro");
   const [cpfNota, setCpfNota] = useState("");
   const [cashGiven, setCashGiven] = useState("");
+  const [voucherInput, setVoucherInput] = useState("");
+  const [voucher, setVoucher] = useState<VoucherDto | null>(null);
+  const [checkingVoucher, setCheckingVoucher] = useState(false);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
   const [pixCharge, setPixCharge] = useState<PaymentChargeDto | null>(null);
   const [generatingPix, setGeneratingPix] = useState(false);
@@ -318,8 +322,12 @@ export default function SalesStartPage({
     [cart],
   );
 
+  // O vale cobre até o total; o restante é pago na forma escolhida.
+  const voucherAmount = voucher ? Math.min(voucher.balance, subtotal) : 0;
+  const amountDue = Math.round((subtotal - voucherAmount) * 100) / 100;
+  const paidByVoucher = voucher !== null && amountDue === 0;
   const cashGivenValue = parseMoneyBr(cashGiven || "0");
-  const changeValue = paymentType === "dinheiro" ? Math.max(0, cashGivenValue - subtotal) : 0;
+  const changeValue = paymentType === "dinheiro" ? Math.max(0, cashGivenValue - amountDue) : 0;
 
   const lastScannedCartItem = useMemo(() => {
     if (cart.length === 0) return null;
@@ -975,6 +983,8 @@ export default function SalesStartPage({
     setCpfNota("");
     setCashGiven("");
     setPixCharge(null);
+    setVoucher(null);
+    setVoucherInput("");
     setCheckoutOpen(false);
     Toast.info("Venda cancelada.");
     if (scannerAutoFocusEnabled) focusProductInput();
@@ -1001,9 +1011,39 @@ export default function SalesStartPage({
 
     setPaymentType("dinheiro");
     setPixCharge(null);
+    setVoucher(null);
+    setVoucherInput("");
     setCashGiven(formatMoneyBr(subtotal));
     setCheckoutOpen(true);
   }, [cart.length, formatMoneyBr, loadCashStatus, subtotal]);
+
+  const applyVoucher = async () => {
+    if (!voucherInput.trim() || checkingVoucher) return;
+    setCheckingVoucher(true);
+    try {
+      const found = await voucherService.get(voucherInput);
+      if (!found || found.status !== "ABERTO") {
+        Toast.error(
+          found?.status === "VENCIDO"
+            ? `Este vale-troca venceu em ${formatIsoDateBr(found.validUntil)}.`
+            : "Este vale-troca já foi usado por completo.",
+        );
+        return;
+      }
+      setVoucher(found);
+      setCashGiven(formatMoneyBr(Math.max(0, subtotal - found.balance)));
+    } catch (error) {
+      Toast.error(error instanceof Error ? error.message : "Não foi possível consultar o vale.");
+    } finally {
+      setCheckingVoucher(false);
+    }
+  };
+
+  const removeVoucher = () => {
+    setVoucher(null);
+    setVoucherInput("");
+    setCashGiven(formatMoneyBr(subtotal));
+  };
 
   const generatePix = async () => {
     if (generatingPix) return;
@@ -1011,7 +1051,7 @@ export default function SalesStartPage({
     try {
       const result = await paymentChargeService.create({
         method: "PIX",
-        amountCents: Math.round(subtotal * 100),
+        amountCents: Math.round(amountDue * 100),
         description: `Venda ${company?.fantasyName || "Hórus PDV"}`.slice(0, 120),
         payerName: "Consumidor",
         payerDocument: cpfNota,
@@ -1064,11 +1104,11 @@ export default function SalesStartPage({
     if (confirmingPayment) return;
     // Se o PIX já caiu e o registro falhou antes (ex.: estoque), a nova tentativa mantém o vínculo.
     const paidChargeId = polledChargeId ?? (pixCharge?.status === "PAID" ? pixCharge.id : undefined);
-    if (paymentType === "pix" && pixPending && !paidChargeId) {
+    if (!paidByVoucher && paymentType === "pix" && pixPending && !paidChargeId) {
       Toast.info("Aguardando o pagamento do PIX. Cancele o QR Code para registrar de outra forma.");
       return;
     }
-    if (paymentType === "dinheiro" && cashGivenValue < subtotal) {
+    if (!paidByVoucher && paymentType === "dinheiro" && cashGivenValue < amountDue) {
       Toast.error("Valor recebido menor que total.");
       return;
     }
@@ -1089,7 +1129,8 @@ export default function SalesStartPage({
         paymentType,
         totalAmount: formatMoneyBr(subtotal),
         operatorName,
-        paymentChargeId: paymentType === "pix" ? paidChargeId : undefined,
+        paymentChargeId: !paidByVoucher && paymentType === "pix" ? paidChargeId : undefined,
+        ...(voucher ? { voucherCode: voucher.code, voucherAmount } : {}),
         items: cart.map((item) => ({
           productCode: item.code,
           productName: item.name,
@@ -1120,12 +1161,13 @@ export default function SalesStartPage({
             }
           : null,
         customerCpf: cpfNota || "-",
-        paymentType,
-        paymentLabel: getPaymentLabel(paymentType),
+        paymentType: paidByVoucher ? "vale" : paymentType,
+        paymentLabel: paidByVoucher ? "Vale-troca" : getPaymentLabel(paymentType),
         operatorName,
         subtotal,
-        cashGiven: paymentType === "dinheiro" ? cashGivenValue : subtotal,
-        change: paymentType === "dinheiro" ? changeValue : 0,
+        voucherAmount: voucherAmount || undefined,
+        cashGiven: paymentType === "dinheiro" ? cashGivenValue : amountDue,
+        change: paymentType === "dinheiro" && !paidByVoucher ? changeValue : 0,
         items: cart.map((item) => ({
           ...item,
           total: getCartLineTotal(item),
@@ -1167,6 +1209,8 @@ export default function SalesStartPage({
     setCpfNota("");
     setCashGiven("");
     setPixCharge(null);
+    setVoucher(null);
+    setVoucherInput("");
     window.setTimeout(() => {
       if (!document.querySelector('[role="dialog"]')) {
         productInputRef.current?.focus();
@@ -1815,7 +1859,55 @@ export default function SalesStartPage({
                   void confirmPayment();
                 }}
               >
-                <fieldset>
+                {voucher ? (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-sm">
+                    <span className="text-text-primary">
+                      <strong>{voucher.code}</strong> · {voucher.customerName}
+                      <span className="block text-text-secondary">
+                        Usa R$ {formatMoneyBr(voucherAmount)} · ficam R$ {formatMoneyBr(voucher.balance - voucherAmount)} no vale
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={removeVoucher}
+                      disabled={pixPending || pixCharge?.status === "PAID" || confirmingPayment}
+                      className="font-semibold text-secondary hover:underline disabled:opacity-50"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-end gap-2">
+                    <label className="block flex-1">
+                      <span className="pdv-field-label mb-1.5 block text-sm text-text-secondary">
+                        Vale-troca (opcional)
+                      </span>
+                      <input
+                        value={voucherInput}
+                        readOnly={pixPending || pixCharge?.status === "PAID"}
+                        onChange={(event) => setVoucherInput(event.target.value.toUpperCase())}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter") return;
+                          event.preventDefault();
+                          void applyVoucher();
+                        }}
+                        className="input-field w-full"
+                        placeholder="VT-00000"
+                      />
+                    </label>
+                    <LoadingButton
+                      type="button"
+                      onClick={() => void applyVoucher()}
+                      isLoading={checkingVoucher}
+                      disabled={!voucherInput.trim() || pixPending || pixCharge?.status === "PAID"}
+                      className="h-11 rounded-xl border border-border-secondary bg-bg-light px-4 py-2 text-sm font-semibold text-text-primary transition hover:bg-hover-light disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Aplicar
+                    </LoadingButton>
+                  </div>
+                )}
+
+                <fieldset className={paidByVoucher ? "hidden" : ""}>
                   <legend className="pdv-field-label mb-1.5 block text-sm text-text-secondary">
                     Forma de pagamento
                   </legend>
@@ -1849,7 +1941,7 @@ export default function SalesStartPage({
                   </div>
                 </fieldset>
 
-                {paymentType === "dinheiro" && (
+                {paymentType === "dinheiro" && !paidByVoucher && (
                   <label className="block">
                     <span className="pdv-field-label mb-1.5 block text-sm text-text-secondary">
                       Valor recebido
@@ -1882,7 +1974,7 @@ export default function SalesStartPage({
                   />
                 </label>
 
-                {paymentType === "pix" && (
+                {paymentType === "pix" && !paidByVoucher && (
                   <PixChargePanel
                     charge={pixCharge}
                     generating={generatingPix}
@@ -1899,7 +1991,15 @@ export default function SalesStartPage({
                       R$ {formatMoneyBr(subtotal)}
                     </span>
                   </div>
-                  {paymentType === "dinheiro" && (
+                  {voucher && (
+                    <div className="mt-2 flex items-baseline justify-between">
+                      <span className="text-sm text-text-secondary">Falta pagar</span>
+                      <span className="pdv-tabular font-display text-2xl font-bold text-text-primary">
+                        R$ {formatMoneyBr(amountDue)}
+                      </span>
+                    </div>
+                  )}
+                  {paymentType === "dinheiro" && !paidByVoucher && (
                     <div className="mt-2 flex items-baseline justify-between border-t border-border-primary pt-2">
                       <span className="text-sm text-text-secondary">Troco</span>
                       <span className="pdv-tabular font-display text-3xl font-bold text-success">
@@ -1922,10 +2022,10 @@ export default function SalesStartPage({
                     type="submit"
                     isLoading={confirmingPayment}
                     loadingLabel="Registrando..."
-                    disabled={paymentType === "pix" && pixPending}
+                    disabled={checkingVoucher || (paymentType === "pix" && pixPending && !paidByVoucher)}
                     className="btn-success inline-flex h-12 items-center justify-center gap-2 text-base disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {paymentType !== "pix"
+                    {paymentType !== "pix" || paidByVoucher
                       ? "Confirmar"
                       : pixPending
                         ? "Aguardando PIX..."

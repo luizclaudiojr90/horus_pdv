@@ -19,7 +19,9 @@ public class HomeAB(Connection connection)
         var products = await ListarProdutosAsync(companyId);
         var today = DateTimeOffset.Now.Date;
         var todaySales = sales.Where(item => item.SaleDate.Date == today).ToList();
-        var todayRevenue = todaySales.Sum(item => item.TotalAmount);
+        // Trocas e devoluções ajustam o faturamento do dia em que aconteceram, sem contar como venda.
+        var revenueRows = sales.Concat(await ListarAjustesAsync(companyId)).ToList();
+        var todayRevenue = revenueRows.Where(item => item.SaleDate.Date == today).Sum(item => item.TotalAmount);
         var todayCustomers = todaySales
             .Where(item => !string.IsNullOrWhiteSpace(item.CustomerCpf) && item.CustomerCpf != "-")
             .Select(item => item.CustomerCpf)
@@ -44,9 +46,9 @@ public class HomeAB(Connection connection)
                 {
                     label = "Faturamento do dia",
                     value = FormatMoney(todayRevenue),
-                    helper = "Total vendido no período",
+                    helper = "Total vendido, já com trocas e devoluções",
                     color = "#16a34a",
-                    trend = BuildDailyTrend(sales, item => (double)item.Sum(row => row.TotalAmount))
+                    trend = BuildDailyTrend(revenueRows, item => (double)item.Sum(row => row.TotalAmount))
                 },
                 new
                 {
@@ -140,6 +142,26 @@ public class HomeAB(Connection connection)
                 reader.GetDateTimeOffset(reader.GetOrdinal("SaleDate")),
                 ReadString(reader, "CustomerCpf"),
                 ParseMoney(ReadString(reader, "TotalAmount"))));
+        }
+
+        return rows;
+    }
+
+    private async Task<List<HomeSaleRow>> ListarAjustesAsync(string companyId)
+    {
+        await using var db = await connection.OpenConnectionAsync();
+        await using var command = new SqlCommand(
+            "SELECT DataHora, Diferenca FROM Devolucoes WHERE CompanyId = @CompanyId;",
+            db);
+        command.Parameters.AddWithValue("@CompanyId", companyId);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<HomeSaleRow>();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(new HomeSaleRow(
+                reader.GetDateTimeOffset(reader.GetOrdinal("DataHora")),
+                "-",
+                ReadDecimal(reader, "Diferenca")));
         }
 
         return rows;

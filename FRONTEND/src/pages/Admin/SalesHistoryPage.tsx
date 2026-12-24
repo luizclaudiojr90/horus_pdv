@@ -24,6 +24,7 @@ const PAYMENT_LABEL: Record<string, string> = {
   pix: "PIX",
   debito: "Cartão Débito",
   credito: "Cartão Crédito",
+  vale: "Vale-troca",
 };
 
 function toCompanyReceipt(company: CompanyDto | null): SaleReceipt["company"] {
@@ -122,7 +123,8 @@ export default function SalesHistoryPage() {
       paymentLabel: PAYMENT_LABEL[paymentType] || paymentType || "-",
       operatorName: first.operatorName || storedUser?.name || "Operador",
       subtotal: receiptTotal,
-      cashGiven: paymentType === "dinheiro" ? receiptTotal : 0,
+      voucherAmount: first.voucherAmount || undefined,
+      cashGiven: paymentType === "dinheiro" ? receiptTotal - (first.voucherAmount ?? 0) : 0,
       change: 0,
       items,
     };
