@@ -1066,7 +1066,11 @@ export default function SalesStartPage({
         return;
       }
       setVoucher(found);
-      setCashGiven(formatMoneyBr(Math.max(0, subtotal - found.balance)));
+      if (found.balance < subtotal) {
+        // Sobrou valor a pagar: nada vem preenchido, para a venda não fechar sem receber o restante.
+        setPaymentType("");
+        setCashGiven("");
+      }
     } catch (error) {
       Toast.error(error instanceof Error ? error.message : "Não foi possível consultar o vale.");
     } finally {
@@ -1077,6 +1081,7 @@ export default function SalesStartPage({
   const removeVoucher = () => {
     setVoucher(null);
     setVoucherInput("");
+    setPaymentType("dinheiro");
     setCashGiven(formatMoneyBr(subtotal));
   };
 
@@ -1187,13 +1192,21 @@ export default function SalesStartPage({
       Toast.error(splitError);
       return;
     }
+    if (!paidByVoucher && !splitParts && !paymentType) {
+      Toast.error(`Escolha como o cliente vai pagar os R$ ${formatMoneyBr(amountDue)} que faltam.`);
+      return;
+    }
     if (paysWithPix && pixPending && !paidChargeId) {
       Toast.info("Aguardando o pagamento do PIX. Cancele o QR Code para registrar de outra forma.");
       return;
     }
     if (paysWithCash && cashReceived < cashDue) {
       Toast.error(
-        splitParts ? "Valor recebido menor que a parte em dinheiro." : "Valor recebido menor que total.",
+        splitParts
+          ? "Valor recebido menor que a parte em dinheiro."
+          : voucher
+            ? `Informe o dinheiro recebido. Faltam R$ ${formatMoneyBr(amountDue)}.`
+            : "Valor recebido menor que total.",
       );
       return;
     }
@@ -2014,7 +2027,9 @@ export default function SalesStartPage({
 
                 <fieldset className={paidByVoucher ? "hidden" : ""}>
                   <legend className="pdv-field-label mb-1.5 block text-sm text-text-secondary">
-                    Forma de pagamento
+                    {voucher
+                      ? `Como o cliente vai pagar os R$ ${formatMoneyBr(amountDue)} que faltam?`
+                      : "Forma de pagamento"}
                   </legend>
                   {splitLines ? (
                     <SplitPaymentEditor

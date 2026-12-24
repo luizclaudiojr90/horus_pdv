@@ -298,6 +298,53 @@ test.describe("Acessibilidade e Redesenho da Frente de Caixa", () => {
     await expect(page.getByText("Troco", { exact: true })).toBeVisible();
   });
 
+  test("vale-troca que cobre só parte da compra exige receber o restante", async ({ page }) => {
+    await installApiMocks(page);
+    await page.route(/\/api\/Vale\//, (route) =>
+      route.fulfill({
+        headers: {
+          "access-control-allow-origin": route.request().headers()["origin"] ?? "http://127.0.0.1:4173",
+          "access-control-allow-credentials": "true",
+        },
+        json: {
+          success: true,
+          message: "",
+          data: { code: "VT-7K4M9", customerName: "Família Teste", balance: 10, status: "ABERTO", validUntil: "2099-01-01" },
+        },
+      }),
+    );
+    const sales: Array<{ paymentType: string; voucherAmount?: number }> = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/HistoricoVendas") && request.method() === "POST") {
+        sales.push(request.postDataJSON());
+      }
+    });
+    await seedAuthenticatedSession(page, { activePage: "vendas" });
+    await page.goto("/");
+    await page.getByLabel(/^Produto:/i).fill("7891234567890");
+    await page.getByLabel(/^Produto:/i).press("Enter");
+    await page.getByRole("button", { name: /pagamento/i }).click();
+    await page.getByLabel(/vale-troca/i).fill("VT-7K4M9");
+    await page.getByRole("button", { name: "Aplicar" }).click();
+    await expect(page.getByText("Como o cliente vai pagar os R$ 8,50 que faltam?")).toBeVisible();
+
+    // Sem escolher a forma, e depois sem informar o dinheiro, a venda não fecha.
+    const confirm = page.getByRole("button", { name: "Confirmar", exact: true });
+    await confirm.click();
+    await expect(page.getByText(/escolha como o cliente vai pagar/i)).toBeVisible();
+    await page.getByRole("button", { name: /^Dinheiro/ }).click();
+    await expect(page.getByLabel("Valor recebido")).toHaveValue("");
+    await confirm.click();
+    await expect(page.getByText(/informe o dinheiro recebido/i)).toBeVisible();
+    expect(sales).toHaveLength(0);
+
+    await page.getByLabel("Valor recebido").pressSequentially("1000");
+    await confirm.click();
+    await expect(page.getByText(/cupom nao fiscal/i)).toBeVisible();
+    expect(sales).toHaveLength(1);
+    expect(sales[0]).toMatchObject({ paymentType: "dinheiro", voucherAmount: 10 });
+  });
+
   test("PIX de um pagamento dividido cobra só a parte dele e espera o operador confirmar", async ({ page }) => {
     await installApiMocks(page);
     let chargedCents = 0;
